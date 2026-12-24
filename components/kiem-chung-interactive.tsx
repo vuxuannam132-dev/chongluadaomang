@@ -5,7 +5,7 @@ import { Search } from 'lucide-react'
 import { AdvisoriesClient } from './advisories-client'
 import { RealisticEdisonBulb } from './realistic-edison-bulb'
 import { Hero } from './kiem-chung/hero'
-import { WarningSigns } from './kiem-chung/warning-signs'
+import { InboxGame } from './kiem-chung/inbox-game'
 import { SpotTheFake } from './kiem-chung/spot-the-fake'
 import { GoldenRules } from './kiem-chung/golden-rules'
 import { Scenarios } from './kiem-chung/scenarios'
@@ -72,7 +72,7 @@ export function KiemChungInteractive() {
       {/* inert: không cho Tab lọt xuống nội dung khi đèn còn tắt */}
       <div inert={light === 'off'}>
         <Hero onResetLight={resetLight} />
-        <WarningSigns />
+        <InboxGame />
         <SpotTheFake />
         <GoldenRules />
         <Scenarios />

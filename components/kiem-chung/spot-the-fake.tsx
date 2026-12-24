@@ -1,133 +1,186 @@
 'use client'
 
-import React, { useState } from 'react'
-import { CheckCircle2, Eye, Lock, RotateCcw, ShieldAlert, ShieldCheck, Unlock } from 'lucide-react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
+import { CheckCircle2, Eye, Lightbulb, Lock, RotateCcw, Search, ShieldCheck } from 'lucide-react'
 import { FAKE_SITE_CLUES, REAL_SITE_FACTS, type SiteClue } from '@/lib/kiem-chung/content'
-import { addUnique } from '@/lib/kiem-chung/logic'
+import { addUnique, clamp, findClueAt, placeCallout, type Box } from '@/lib/kiem-chung/logic'
 import { playSound } from '@/lib/kiem-chung/sound'
 import { SectionHeading, Reveal } from './shared'
+import { FakeSite } from './fake-site'
 
-const MISS_MESSAGE = 'Chỗ này trông bình thường. Kẻ gian sao chép giao diện rất giống, hãy soi địa chỉ, lời lẽ và thứ họ đòi bạn.'
+const ZOOM = 1.4
+const KEY_STEP = 20
+const LENS_RADIUS = { small: 68, large: 108 }
+const SMALL_STAGE = 520
+const HIT_SLACK = 6
+
+interface Zones { width: number; height: number; clues: Array<Box & { id: SiteClue['id'] }> }
+
+/** Đo vị trí các vùng lỗi so với khung trang giả. */
+function measure(stage: HTMLElement): Zones {
+  const base = stage.getBoundingClientRect()
+  const clues = Array.from(stage.querySelectorAll<HTMLElement>('[data-base] [data-clue]')).map((el) => {
+    const r = el.getBoundingClientRect()
+    return { id: el.dataset.clue as SiteClue['id'], x: r.left - base.left, y: r.top - base.top, width: r.width, height: r.height }
+  })
+  return { width: base.width, height: base.height, clues }
+}
 
 export function SpotTheFake() {
+  const stageRef = useRef<HTMLDivElement>(null)
+  const [zones, setZones] = useState<Zones>({ width: 0, height: 0, clues: [] })
+  const [lens, setLens] = useState({ x: 70, y: 150 })
   const [found, setFound] = useState<string[]>([])
-  const [message, setMessage] = useState('Bấm (hoặc Tab rồi Enter) vào chỗ bạn thấy đáng ngờ.')
   const total = FAKE_SITE_CLUES.length
 
-  const pick = (clue: SiteClue) => {
-    const next = addUnique(found, clue.id)
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const observer = new ResizeObserver(() => setZones(measure(stage)))
+    observer.observe(stage)
+    return () => observer.disconnect()
+  }, [])
+
+  const radius = zones.width < SMALL_STAGE ? LENS_RADIUS.small : LENS_RADIUS.large
+  const activeId = findClueAt(zones.clues, lens, HIT_SLACK)
+  const active = FAKE_SITE_CLUES.find((c) => c.id === activeId)
+  const callout = active ? placeCallout(lens, radius, zones) : null
+
+  const moveTo = (x: number, y: number) => {
+    const point = { x: clamp(x, 0, zones.width), y: clamp(y, 0, zones.height) }
+    setLens(point)
+    const id = findClueAt(zones.clues, point, HIT_SLACK)
+    if (!id || found.includes(id)) return
+    const next = addUnique(found, id)
     setFound(next)
-    setMessage(`${clue.name}: ${clue.explain}`)
-    playSound(next.length === total && found.length < total ? 'win' : 'good')
+    playSound(next.length === total ? 'win' : 'good')
   }
 
-  const miss = () => {
-    setMessage(MISS_MESSAGE)
-    playSound('tap')
+  const follow = (e: React.PointerEvent) => {
+    // Chuột: rê là soi. Cảm ứng: chạm hoặc kéo kính.
+    if (e.pointerType !== 'mouse' && e.type === 'pointermove' && !e.currentTarget.hasPointerCapture(e.pointerId)) return
+    const base = stageRef.current!.getBoundingClientRect()
+    moveTo(e.clientX - base.left, e.clientY - base.top)
+  }
+
+  const jumpTo = (id: string) => {
+    const zone = zones.clues.find((z) => z.id === id)
+    if (!zone) return
+    moveTo(zone.x + zone.width / 2, zone.y + zone.height / 2)
+    stageRef.current?.focus({ preventScroll: true })
   }
 
   const hint = () => {
-    const clue = FAKE_SITE_CLUES.find((c) => !found.includes(c.id))
-    if (clue) setMessage(`Gợi ý: còn dấu hiệu “${clue.name}” chưa được tìm thấy.`)
+    const missing = FAKE_SITE_CLUES.find((c) => !found.includes(c.id))
+    if (missing) jumpTo(missing.id)
   }
 
-  const reset = () => {
-    setFound([])
-    setMessage('Đã làm mới. Soi lại từ đầu nhé!')
+  const onKey = (e: React.KeyboardEvent) => {
+    const delta: Record<string, [number, number]> = {
+      ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP],
+    }
+    const step = delta[e.key]
+    if (!step) return
+    e.preventDefault()
+    moveTo(lens.x + step[0], lens.y + step[1])
   }
-
-  const spot = (id: SiteClue['id'], className: string, children: React.ReactNode) => {
-    const clue = FAKE_SITE_CLUES.find((c) => c.id === id)!
-    const done = found.includes(id)
-    return (
-      <button
-        type="button"
-        onClick={() => pick(clue)}
-        className={`kc-focus relative text-left cursor-pointer rounded-xl ${className} ${done ? 'ring-4 ring-[#EF4444]' : ''}`}
-      >
-        {children}
-        {done && (
-          <span className="absolute -top-2.5 -right-2 kc-pop rounded-full bg-[#B91C1C] px-2 py-0.5 text-[10px] font-black text-white">
-            ✕ {clue.name}
-          </span>
-        )}
-      </button>
-    )
-  }
-
-  const decoy = (className: string, children: React.ReactNode) => (
-    <button type="button" onClick={miss} className={`kc-focus text-left cursor-pointer rounded-xl ${className}`}>
-      {children}
-    </button>
-  )
 
   return (
-    <section className="bg-section-emerald px-4 sm:px-6 py-20 sm:py-24 border-t border-white/20">
+    <section className="bg-section-emerald px-4 sm:px-6 py-16 sm:py-24 border-t border-white/20">
       <div className="max-w-6xl mx-auto space-y-10">
-        <SectionHeading icon={Eye} tag="Thí nghiệm thật giả" title="Soi trang giả," highlight="tìm 5 lỗi" onEmerald>
-          Đây là một trang “Dịch vụ công” giả mạo. Bạn có nhìn ra cả 5 dấu hiệu không?
+        <SectionHeading icon={Eye} tag="Thí nghiệm thật giả" title="Kính lúp" highlight="soi 5 lỗi" onEmerald>
+          Trang dưới đây trông y như thật. Rê chuột hoặc kéo kính lúp đi khắp trang để lật tẩy những chỗ gài bẫy.
         </SectionHeading>
 
-        <Reveal className="grid gap-6 lg:grid-cols-[1.6fr_1fr] items-start">
-          <div className="rounded-3xl overflow-hidden border-4 border-[#064E3B] bg-white text-[#0F172A] shadow-2xl">
-            <div className="flex flex-wrap items-center gap-2 bg-[#E2E8F0] p-3 font-mono text-xs">
-              {spot('lock', 'flex items-center gap-1 bg-white px-2.5 py-2 font-bold text-[#991B1B]', (
-                <><Unlock className="w-3.5 h-3.5" aria-hidden="true" /> Không an toàn · http://</>
-              ))}
-              {spot('url', 'flex-1 min-w-[200px] bg-white px-3 py-2 font-bold break-all', 'dichvucong-chinhphu-vn.org')}
-            </div>
-            <div className="p-4 sm:p-6 space-y-4">
-              {decoy('block w-full bg-[#991B1B] px-4 py-3 text-white', (
-                <><span className="block text-lg font-black">CỔNG DỊCH VỤ CÔNG</span><span className="text-xs">Trang chủ · Thủ tục · Phản ánh · Hỗ trợ</span></>
-              ))}
-              {spot('urgent', 'block w-full bg-[#FEF3C7] border border-[#B45309] px-4 py-3 text-sm font-bold text-[#78350F]',
-                '⏰ Hồ sơ định danh của bạn sẽ BỊ KHÓA sau 04:59. Vi phạm sẽ bị xử lý hình sự!')}
-              <div className="grid gap-4 sm:grid-cols-2">
-                {decoy('block border border-[#CBD5E1] p-4 text-sm', (
-                  <><span className="block font-black">Tin tức</span>Hướng dẫn nộp hồ sơ trực tuyến và tra cứu kết quả.</>
-                ))}
-                {spot('apk', 'block border border-[#CBD5E1] p-4 text-sm', (
-                  <><span className="block font-black">Bắt buộc cập nhật</span>⬇ Tải ngay <span className="font-mono font-bold">vneid-update.apk</span></>
-                ))}
+        <Reveal className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start">
+          <div>
+            <p className="mb-2 inline-block rounded-full bg-[#064E3B] px-3 py-1 text-xs font-black text-white">TRANG GIẢ MÔ PHỎNG ĐỂ HỌC</p>
+            <div
+              ref={stageRef}
+              tabIndex={0}
+              role="application"
+              aria-label="Kính lúp soi trang giả. Dùng phím mũi tên để di chuyển kính."
+              onKeyDown={onKey}
+              onPointerMove={follow}
+              onPointerDown={follow}
+              className="kc-focus relative rounded-3xl border-4 border-[#064E3B] shadow-2xl lg:cursor-none"
+            >
+              <div data-base className="overflow-hidden rounded-[1.25rem]" aria-hidden="true">
+                <FakeSite />
               </div>
-              {spot('otp', 'block w-full border border-[#CBD5E1] p-4 text-sm space-y-2', (
+
+              <div
+                className="kc-lens absolute overflow-hidden rounded-full border-[6px] border-[#064E3B] bg-white"
+                style={{ width: radius * 2, height: radius * 2, left: lens.x - radius, top: lens.y - radius, touchAction: 'none' }}
+                onPointerDown={(e) => e.currentTarget.parentElement!.setPointerCapture(e.pointerId)}
+                aria-hidden="true"
+              >
+                <div
+                  className="pointer-events-none origin-top-left"
+                  style={{
+                    width: zones.width,
+                    transform: `translate(${radius - 6 - lens.x * ZOOM}px, ${radius - 6 - lens.y * ZOOM}px) scale(${ZOOM})`,
+                  }}
+                >
+                  <FakeSite revealed />
+                </div>
+              </div>
+
+              {active && callout && (
                 <>
-                  <span className="block font-black">Xác minh tài khoản ngân hàng</span>
-                  <span className="block rounded-lg border border-[#64748B] px-3 py-2 text-[#475569]">Mật khẩu Internet Banking</span>
-                  <span className="block rounded-lg border border-[#64748B] px-3 py-2 text-[#475569]">Mã OTP vừa gửi về máy</span>
+                  <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
+                    <defs>
+                      <marker id="kcArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                        <path d="M0 0 10 5 0 10z" fill="#B91C1C" />
+                      </marker>
+                    </defs>
+                    <line {...callout.line} stroke="#B91C1C" strokeWidth="3" strokeDasharray="7 6" markerEnd="url(#kcArrow)" />
+                  </svg>
+                  <div
+                    key={active.id}
+                    className="kc-pop pointer-events-none absolute rounded-2xl border-2 border-[#B91C1C] bg-[#FEF2F2] p-3 text-[#7F1D1D] shadow-xl"
+                    style={{ left: callout.x, top: callout.y, width: callout.width }}
+                  >
+                    <p className="text-sm font-black">{active.name}</p>
+                    <p className="text-xs font-semibold leading-snug">{active.explain}</p>
+                  </div>
                 </>
-              ))}
-              {decoy('block w-full px-2 py-1 text-center text-xs text-[#475569]', '© Cổng Dịch vụ công · Điều khoản sử dụng')}
+              )}
             </div>
+            <p className="sr-only" aria-live="polite">{active ? `${active.name}: ${active.explain}` : ''}</p>
           </div>
 
           <div className="space-y-4">
-            <div className="rounded-3xl bg-[#064E3B] border-2 border-[#BEF264] p-5 text-white space-y-3">
-              <div className="flex items-center justify-between">
+            <div className="rounded-3xl bg-[#064E3B] border-2 border-[#BEF264] p-5 text-white space-y-4">
+              <div className="flex items-center justify-between gap-2">
                 <p className="flex items-center gap-2 font-black">
-                  <ShieldAlert className="w-5 h-5 text-[#BEF264]" aria-hidden="true" />
-                  Đã tìm {found.length}/{total}
+                  <Search className="w-5 h-5 text-[#BEF264]" aria-hidden="true" /> Đã soi ra {found.length}/{total}
                 </p>
                 <div className="flex gap-2">
-                  <button type="button" onClick={hint} disabled={found.length === total} className="kc-focus rounded-full bg-[#BEF264] px-3 py-1 text-xs font-black text-[#064E3B] cursor-pointer disabled:opacity-60">Gợi ý</button>
-                  <button type="button" onClick={reset} aria-label="Chơi lại" className="kc-focus rounded-full border border-white/50 p-1.5 cursor-pointer"><RotateCcw className="w-4 h-4" /></button>
+                  <button type="button" onClick={hint} disabled={found.length === total} className="kc-focus inline-flex items-center gap-1 rounded-full bg-[#BEF264] px-3 py-1.5 text-xs font-black text-[#064E3B] cursor-pointer disabled:opacity-60">
+                    <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" /> Gợi ý
+                  </button>
+                  <button type="button" onClick={() => setFound([])} aria-label="Chơi lại" className="kc-focus rounded-full border border-white/50 p-1.5 cursor-pointer"><RotateCcw className="w-4 h-4" /></button>
                 </div>
               </div>
-              <div className="h-2.5 rounded-full bg-black/40 overflow-hidden">
-                <div className="h-full bg-[#BEF264] transition-all duration-500" style={{ width: `${(found.length / total) * 100}%` }} />
-              </div>
-              <p className="text-sm leading-relaxed min-h-[72px]" aria-live="polite">{message}</p>
-              {found.length === total && (
-                <p className="kc-pop flex items-center gap-2 rounded-2xl bg-[#BEF264] p-3 text-sm font-black text-[#064E3B]">
-                  <CheckCircle2 className="w-5 h-5" aria-hidden="true" /> Xuất sắc! Bạn đã bóc trần toàn bộ trang giả.
-                </p>
-              )}
+              <ul className="space-y-2">
+                {FAKE_SITE_CLUES.map((c, i) => (
+                  <li key={c.id}>
+                    {found.includes(c.id) ? (
+                      <button type="button" onClick={() => jumpTo(c.id)} className="kc-focus kc-pop flex w-full items-center gap-2 rounded-2xl bg-[#BEF264] px-3 py-2 text-left text-sm font-black text-[#064E3B] cursor-pointer">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" /> {c.name}
+                      </button>
+                    ) : (
+                      <p className="rounded-2xl border border-dashed border-white/50 px-3 py-2 text-sm font-bold">Lỗi số {i + 1}: chưa tìm ra</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {found.length === total && <p className="kc-pop text-sm font-black text-[#BEF264]">Xuất sắc! Bạn đã bóc trần toàn bộ trang giả.</p>}
             </div>
 
             <div className="kc-tone kc-tone-emerald rounded-3xl border-2 p-5 space-y-3">
-              <p className="flex items-center gap-2 font-black">
-                <ShieldCheck className="w-5 h-5" aria-hidden="true" /> Trang thật trông thế nào?
-              </p>
+              <p className="flex items-center gap-2 font-black"><ShieldCheck className="w-5 h-5" aria-hidden="true" /> Trang thật trông thế nào?</p>
               <p className="flex items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-2 font-mono text-xs font-bold text-[var(--text-primary)]">
                 <Lock className="w-3.5 h-3.5" aria-hidden="true" /> https://dichvucong.gov.vn
               </p>

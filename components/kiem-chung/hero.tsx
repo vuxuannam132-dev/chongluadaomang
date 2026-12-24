@@ -1,7 +1,7 @@
 'use client'
 
 import React from 'react'
-import { ArrowDown, ArrowRight, Gamepad2, Lightbulb, Search, Sparkles } from 'lucide-react'
+import { ArrowDown, Gamepad2, Lightbulb, Search, Sparkles } from 'lucide-react'
 import { HASHTAGS, HERO_STATS } from '@/lib/kiem-chung/content'
 import { BadLink3D, Laptop3D, LogStack3D, Malware3D, Padlock3D } from './objects-3d'
 
@@ -19,20 +19,6 @@ function followPointer(e: React.PointerEvent<HTMLElement>) {
   e.currentTarget.style.setProperty('--rx', `${-y * MAX_TILT_DEG}deg`)
 }
 
-function Stamp() {
-  return (
-    <div className="relative w-24 h-24 rounded-full bg-[#BEF264] border-2 border-[#064E3B] shadow-[0_7px_0_#064E3B]" aria-hidden="true">
-      <svg viewBox="0 0 120 120" className="w-full h-full animate-spin-slow">
-        <path id="kcStamp" d="M60 60m-42 0a42 42 0 1 1 84 0a42 42 0 1 1-84 0" fill="none" />
-        <text fill="#064E3B" fontSize="10.2" fontWeight="900" letterSpacing="1.4">
-          <textPath href="#kcStamp">KIỂM TRA TRƯỚC • TIN TƯỞNG SAU •</textPath>
-        </text>
-      </svg>
-      <ArrowRight className="absolute inset-0 m-auto w-7 h-7 text-[#064E3B] -rotate-45" strokeWidth={3} />
-    </div>
-  )
-}
-
 export function Hero({ onResetLight }: { onResetLight: () => void }) {
   return (
     <section
@@ -48,14 +34,12 @@ export function Hero({ onResetLight }: { onResetLight: () => void }) {
         Tắt đèn thử lại
       </button>
 
-      <Padlock3D className="hidden lg:block absolute top-24 left-8 2xl:left-24 z-10" />
-      <BadLink3D className="hidden xl:block absolute top-20 right-8 2xl:right-24" />
-      <Laptop3D className="hidden xl:block absolute bottom-32 left-8 2xl:left-24" />
-      <LogStack3D className="hidden xl:block absolute bottom-52 right-8 2xl:right-24" />
-      <Malware3D className="hidden xl:block absolute top-[42%] right-16 2xl:right-48" />
-      <div className="hidden xl:block absolute bottom-24 right-12 animate-bob-equilibrium">
-        <Stamp />
-      </div>
+      {/* Rải bốn góc, lệch nhau; khối log chỉ hiện khi màn hình đủ rộng. */}
+      <Padlock3D className="hidden lg:block absolute top-[13%] left-[6%] z-10" />
+      <BadLink3D className="hidden xl:block absolute top-[9%] right-[4%]" />
+      <Laptop3D className="hidden xl:block absolute bottom-[14%] left-[3%]" />
+      <Malware3D className="hidden xl:block absolute bottom-[24%] right-[9%]" />
+      <LogStack3D className="hidden 2xl:block absolute top-[42%] right-[3%]" />
 
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center text-center px-4 py-20 max-w-3xl mx-auto space-y-6">
         <p className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#BEF264] border-2 border-[#064E3B] text-[#064E3B] shadow-[0_3px_0_#064E3B] font-mono text-xs sm:text-sm font-black tracking-widest uppercase">
@@ -69,7 +53,7 @@ export function Hero({ onResetLight }: { onResetLight: () => void }) {
         </h1>
 
         <p className="text-[19px] font-bold text-white leading-relaxed">
-          Đừng vội tin lời hù dọa hay món hời trên mạng. Lật thẻ, soi bẫy, nhập vai và tự kiểm tra để giữ an toàn cho cả gia đình.
+          Đừng vội tin lời hù dọa hay món hời trên mạng. Đọ phản xạ, soi kính lúp, nhập vai và tự kiểm tra để giữ an toàn cho cả gia đình.
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-4 pt-2">

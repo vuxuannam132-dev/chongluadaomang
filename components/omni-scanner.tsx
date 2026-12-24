@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useRef, useCallback } from 'react'
+import type { BuddyMood } from './home/shield-buddy'
+import { useEffect, useState, useRef, useCallback } from 'react'
 import {
   AlertTriangle, CheckCircle2, XCircle,
   Volume2, Share2, ChevronDown, ChevronUp, Camera,
@@ -72,35 +73,35 @@ const TAB_CONFIG: Record<
   }
 > = {
   web: {
-    label: 'Website / Tên miền',
+    label: 'Website',
     badge: 'Phổ biến',
     icon: Globe,
     placeholder:
       'Dán đường dẫn website hoặc tên miền cần kiểm tra (VD: https://ten-mien.com)...',
   },
   bank: {
-    label: 'Số tài khoản NH',
+    label: 'Số tài khoản',
     badge: 'Quan trọng',
     icon: CreditCard,
     placeholder:
       'Nhập số tài khoản ngân hàng cần kiểm tra trước khi chuyển tiền...',
   },
   message: {
-    label: 'Tin nhắn / Cuộc gọi',
+    label: 'Tin nhắn',
     badge: 'AI Tâm lý',
     icon: MessageSquare,
     placeholder:
       'Dán nội dung tin nhắn Zalo/SMS dọa khóa sim, dọa cắt điện EVN, phạt nguội hoặc lời thoại tự xưng cơ quan...',
   },
   image: {
-    label: 'Ảnh chụp (AI OCR)',
+    label: 'Ảnh chụp',
     badge: 'AI Vision',
     icon: ImageIcon,
     placeholder:
       'Tải lên ảnh chụp tin nhắn lừa đảo, hóa đơn chuyển tiền, giấy triệu tập giả để AI Vision đọc chữ & giám định...',
   },
   file: {
-    label: 'Quét Tệp / Virus',
+    label: 'Tệp / Virus',
     badge: 'Mới',
     icon: Bug,
     placeholder:
@@ -116,7 +117,19 @@ async function computeBrowserSha256Hex(blob: Blob): Promise<string> {
     .join('')
 }
 
-export function OmniScanner() {
+/** Mẫu bấm thử. Tên miền .example không có thật nên không lọt vào kho đe dọa. */
+const SAMPLES: Partial<Record<InputTab, Array<{ label: string; value: string }>>> = {
+  web: [
+    { label: 'Cổng dịch vụ công', value: 'https://dichvucong.gov.vn' },
+    { label: 'Link ngân hàng giả', value: 'http://vietcombank-xacminh.example' },
+  ],
+  message: [
+    { label: 'Dọa cắt điện', value: 'Quý khách còn nợ tiền điện, sẽ cắt điện sau 2 giờ. Thanh toán tại http://evn-thanhtoan.example' },
+    { label: 'Giả công an', value: 'Công an thông báo anh chị liên quan vụ rửa tiền, giữ bí mật và chuyển tiền để xác minh.' },
+  ],
+}
+
+export function OmniScanner({ onMoodChange }: { onMoodChange?: (mood: BuddyMood) => void }) {
   const [activeTab, setActiveTab] = useState<InputTab>('web')
   const [input, setInput] = useState('')
   const [imageBase64, setImageBase64] = useState<string | null>(null)
@@ -345,6 +358,11 @@ export function OmniScanner() {
     setProgress(0)
   }
 
+  useEffect(() => {
+    const byVerdict = { SAFE: 'safe', SUSPICIOUS: 'suspicious', DANGEROUS: 'danger' } as const
+    onMoodChange?.(state === 'scanning' ? 'thinking' : state === 'done' && result ? byVerdict[result.verdict] : 'idle')
+  }, [state, result, onMoodChange])
+
   const trustScore = result ? Math.max(0, 100 - result.riskScore) : 100
   const isSafe = result?.verdict === 'SAFE'
   const isSuspicious = result?.verdict === 'SUSPICIOUS'
@@ -370,7 +388,7 @@ export function OmniScanner() {
         <div className="absolute top-0 right-0 w-80 h-80 bg-red-500/5 rounded-full blur-3xl -z-10 pointer-events-none" />
 
         {/* 5 TABS SELECTOR — Grid 5 columns on md+, responsive on mobile, NEVER clipped */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-1.5 p-1.5 bg-muted/80 rounded-2xl mb-5 w-full">
+        <div className="scrollbar-none flex overflow-x-auto md:grid md:grid-cols-5 gap-1.5 p-1.5 bg-muted/80 rounded-2xl mb-5 w-full">
           {(['web', 'bank', 'message', 'image', 'file'] as InputTab[]).map((tab) => {
             const config = TAB_CONFIG[tab]
             const active = activeTab === tab
@@ -384,7 +402,7 @@ export function OmniScanner() {
                   setError(null)
                 }}
                 className={cn(
-                  'flex items-center justify-center gap-1 sm:gap-1.5 px-2 py-2 sm:py-2.5 rounded-xl text-xs sm:text-xs md:text-[13px] font-semibold transition-all w-full text-center relative overflow-hidden',
+                  'flex items-center justify-center gap-1 sm:gap-1.5 px-2 py-2 sm:py-2.5 rounded-xl text-xs sm:text-xs md:text-[13px] font-semibold transition-all shrink-0 md:w-full min-h-11 text-center relative overflow-hidden',
                   active
                     ? 'bg-card text-foreground shadow-sm shadow-black/10 font-bold border border-border/80'
                     : 'text-muted-foreground hover:text-foreground hover:bg-card/50'
@@ -395,7 +413,7 @@ export function OmniScanner() {
                   className={cn('h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0', active ? 'text-[var(--brand-emerald)]' : 'text-muted-foreground')}
                   strokeWidth={active ? 2.2 : 1.75}
                 />
-                <span className="truncate">{config.label}</span>
+                <span className="whitespace-nowrap md:truncate">{config.label}</span>
                 {config.badge && (
                   <span
                     className={cn(
@@ -482,7 +500,7 @@ export function OmniScanner() {
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={TAB_CONFIG[activeTab].placeholder}
                 rows={3}
-                className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 pr-24 text-sm sm:text-base text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-emerald)]/30 focus:border-[var(--brand-emerald)] transition-all resize-none leading-relaxed shadow-inner"
+                className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 pt-12 sm:pt-4 sm:pr-24 text-sm sm:text-base text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-emerald)]/30 focus:border-[var(--brand-emerald)] transition-all resize-none leading-relaxed shadow-inner"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault()
@@ -512,6 +530,25 @@ export function OmniScanner() {
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {SAMPLES[activeTab] && !input && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-[var(--text-secondary)]">Bấm thử:</span>
+              {SAMPLES[activeTab].map((sample) => (
+                <button
+                  key={sample.label}
+                  type="button"
+                  onClick={() => {
+                    setInput(sample.value)
+                    void scan(sample.value)
+                  }}
+                  className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--brand-emerald)] cursor-pointer"
+                >
+                  {sample.label}
+                </button>
+              ))}
             </div>
           )}
 

@@ -219,6 +219,8 @@ export function isKnownFeedThreat(urlOrDomain: string): MockThreat | undefined {
 
   if (!cleaned) return undefined
   return mockStore.threats.find((t) => {
+    // Kết quả do người dùng quét chưa được xác minh nên không dùng làm bằng chứng.
+    if (t.sourceFeed === 'USER_SCAN') return false
     const ind = t.indicator.toLowerCase().replace(/^www\./, '')
     return ind === cleaned || cleaned.endsWith(`.${ind}`)
   })

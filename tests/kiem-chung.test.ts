@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  addUnique, findScenarioErrors, getActivePhase, getNextTabIndex,
+  addUnique, findScenarioErrors, getNextTabIndex,
   getQuizRank, keyToOptionIndex, scoreQuiz,
+  judgeMessage, swipeChoice, splitByFlags, findClueAt, placeCallout, START_INBOX,
 } from '../lib/kiem-chung/logic'
 import {
-  QUIZ_QUESTIONS, SCENARIOS, SCAM_TRICKS, FAKE_SITE_CLUES,
-  GOLDEN_MINUTE, QUIZ_RANKS, TRICK_FILTERS, type Scenario,
+  QUIZ_QUESTIONS, SCENARIOS, INBOX_MESSAGES, FAKE_SITE_CLUES,
+  QUIZ_RANKS, type Scenario,
 } from '../lib/kiem-chung/content'
 
 test('scoreQuiz counts only correct answers and ignores unanswered', () => {
@@ -39,14 +40,6 @@ test('getNextTabIndex wraps with arrows and supports Home/End', () => {
   assert.equal(getNextTabIndex('a', 0, 3), null)
 })
 
-test('getActivePhase follows elapsed time and finishes', () => {
-  assert.equal(getActivePhase(GOLDEN_MINUTE, 0), 0)
-  assert.equal(getActivePhase(GOLDEN_MINUTE, 14.9), 0)
-  assert.equal(getActivePhase(GOLDEN_MINUTE, 15), 1)
-  assert.equal(getActivePhase(GOLDEN_MINUTE, 59), 3)
-  assert.equal(getActivePhase(GOLDEN_MINUTE, 60), GOLDEN_MINUTE.length)
-})
-
 test('addUnique does not duplicate', () => {
   const a = ['x']
   assert.equal(addUnique(a, 'x'), a)
@@ -75,9 +68,46 @@ test('quiz has 10 questions with valid answers, mixed positions', () => {
   assert.ok(new Set(QUIZ_QUESTIONS.map((q) => q.answer)).size >= 3)
 })
 
-test('tricks and clues have unique ids and usable filters', () => {
-  assert.equal(SCAM_TRICKS.length, 6)
-  assert.equal(new Set(SCAM_TRICKS.map((t) => t.id)).size, 6)
-  for (const f of TRICK_FILTERS.slice(1)) assert.ok(SCAM_TRICKS.some((t) => t.group === f.id), f.id)
+test('inbox mixes scams and real messages, flags exist in the text', () => {
+  assert.equal(INBOX_MESSAGES.length, 8)
+  assert.equal(new Set(INBOX_MESSAGES.map((m) => m.id)).size, 8)
+  assert.ok(INBOX_MESSAGES.filter((m) => !m.isScam).length >= 3)
+  for (const m of INBOX_MESSAGES) for (const f of m.flags) assert.ok(m.text.includes(f), `${m.id}: ${f}`)
   assert.equal(new Set(FAKE_SITE_CLUES.map((c) => c.id)).size, 5)
+})
+
+test('judgeMessage keeps score, streak and best streak', () => {
+  let s = judgeMessage(START_INBOX, true, true)
+  s = judgeMessage(s, false, false)
+  s = judgeMessage(s, false, true)
+  assert.deepEqual(s, { index: 3, score: 2, streak: 0, best: 2 })
+})
+
+test('swipeChoice needs a long enough drag', () => {
+  assert.equal(swipeChoice(-120), true)
+  assert.equal(swipeChoice(120), false)
+  assert.equal(swipeChoice(30), null)
+})
+
+test('splitByFlags marks phrases and keeps the whole text', () => {
+  const parts = splitByFlags('vào a.top (gấp) ngay', ['a.top', '(gấp)'])
+  assert.deepEqual(parts.filter((p) => p.flagged).map((p) => p.text), ['a.top', '(gấp)'])
+  assert.equal(parts.map((p) => p.text).join(''), 'vào a.top (gấp) ngay')
+})
+
+test('findClueAt prefers the smallest zone and ignores misses', () => {
+  const zones = [{ id: 'big', x: 0, y: 0, width: 200, height: 200 }, { id: 'small', x: 10, y: 10, width: 20, height: 20 }]
+  assert.equal(findClueAt(zones, { x: 15, y: 15 }, 0), 'small')
+  assert.equal(findClueAt(zones, { x: 150, y: 150 }, 0), 'big')
+  assert.equal(findClueAt(zones, { x: 300, y: 300 }, 4), null)
+})
+
+test('callout stays inside a narrow stage and flips above near the bottom', () => {
+  const stage = { width: 320, height: 600 }
+  for (const lens of [{ x: 0, y: 40 }, { x: 320, y: 580 }]) {
+    const c = placeCallout(lens, 68, stage)
+    assert.ok(c.x >= 0 && c.x + c.width <= stage.width)
+    assert.ok(c.y >= 0 && c.y < stage.height)
+    assert.equal(c.below, lens.y < 300)
+  }
 })

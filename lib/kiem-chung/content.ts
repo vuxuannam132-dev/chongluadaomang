@@ -8,7 +8,7 @@ export const HASHTAGS = [
 ]
 
 export const HERO_STATS = [
-  { value: '6', label: 'chiêu trò công nghệ cao' },
+  { value: '8', label: 'tin nhắn thử phản xạ' },
   { value: '4', label: 'kịch bản nhập vai' },
   { value: '10', label: 'câu trắc nghiệm' },
 ]
@@ -16,97 +16,53 @@ export const HERO_STATS = [
 // ---------------------------------------------------------------------------
 // Dấu hiệu lừa đảo
 // ---------------------------------------------------------------------------
-export type TrickGroup = 'gia-danh' | 'tai-chinh' | 'cong-nghe'
 
-export const TRICK_FILTERS: Array<{ id: TrickGroup | 'all'; label: string }> = [
-  { id: 'all', label: 'Tất cả' },
-  { id: 'gia-danh', label: 'Giả danh' },
-  { id: 'tai-chinh', label: 'Mồi tiền' },
-  { id: 'cong-nghe', label: 'Bẫy công nghệ' },
-]
-
-export interface ScamTrick {
+export interface InboxMessage {
   id: string
-  group: TrickGroup
-  tone: Tone
-  title: string
-  bait: string
-  signs: string[]
-  remember: string
+  sender: string
+  channel: string
+  text: string
+  isScam: boolean
+  /** Cụm từ trong `text` được tô đỏ sau khi trả lời. */
+  flags: string[]
+  why: string
 }
 
-export const SCAM_TRICKS: ScamTrick[] = [
-  {
-    id: 'co-quan', group: 'gia-danh', tone: 'amber',
-    title: 'Giả danh công an, ngân hàng, điện lực',
-    bait: '“Anh/chị đang liên quan một đường dây rửa tiền. Giữ máy và không được nói với ai.”',
-    signs: [
-      'Hù dọa rửa tiền, ma túy, phạt nguội, khóa tài khoản',
-      'Ép cài ứng dụng lạ (.apk) để “định danh” hoặc “cập nhật hóa đơn”',
-      'Cấm bạn kể cho người thân',
-    ],
-    remember: 'Cơ quan nhà nước không làm việc hay gửi lệnh bắt qua điện thoại, Zalo.',
-  },
-  {
-    id: 'viec-nhe', group: 'tai-chinh', tone: 'blue',
-    title: 'Việc nhẹ lương cao, học bổng ảo',
-    bait: '“Chỉ cần bấm like, chốt đơn tại nhà. Nhận 500k mỗi ngày!”',
-    signs: [
-      'Trả tiền thật cho vài đơn nhỏ để tạo lòng tin',
-      'Sau đó đòi nạp số tiền lớn mới cho rút',
-      'Báo trúng học bổng, quà tặng nhưng thu “phí hồ sơ” trước',
-    ],
-    remember: 'Việc nào bắt nộp tiền trước mới được nhận lương đều là lừa đảo.',
-  },
-  {
-    id: 'deepfake', group: 'gia-danh', tone: 'purple',
-    title: 'Giả người thân bằng Deepfake',
-    bait: '“Mẹ ơi con đang cấp cứu, chuyển gấp cho con 20 triệu!”',
-    signs: [
-      'Tài khoản người quen bị chiếm rồi nhắn mượn tiền gấp',
-      'Video call đúng mặt, đúng giọng nhưng chập chờn và tắt nhanh',
-      'Số tài khoản nhận tiền không trùng tên người thân',
-    ],
-    remember: 'Tắt máy, gọi lại bằng số di động thường để xác nhận.',
-  },
-  {
-    id: 'dau-tu', group: 'tai-chinh', tone: 'cyan',
-    title: 'Sàn đầu tư, tiền ảo lãi “khủng”',
-    bait: '“Chuyên gia đọc lệnh, cam kết lãi 30% mỗi tuần, bao lỗ.”',
-    signs: [
-      'Cam kết lợi nhuận cao, không rủi ro',
-      'Kéo vào nhóm kín đầy người “khoe lãi”',
-      'Rút tiền thì bị đòi thêm thuế, phí mở khóa',
-    ],
-    remember: 'Không khoản đầu tư thật nào dám cam kết lãi cao mà không rủi ro.',
-  },
-  {
-    id: 'sms', group: 'cong-nghe', tone: 'coral',
-    title: 'Tin nhắn giả thương hiệu ngân hàng',
-    bait: '“Tài khoản của quý khách bị khóa. Xác minh ngay tại vietbank-xacthuc.top”',
-    signs: [
-      'Tin nhắn chèn chung luồng với tin thật (trạm phát sóng giả)',
-      'Đường link đuôi lạ, sai vài ký tự',
-      'Trang mở ra đòi mật khẩu và mã OTP',
-    ],
-    remember: 'Ngân hàng không gửi link yêu cầu đăng nhập hay nhập OTP.',
-  },
-  {
-    id: 'apk', group: 'cong-nghe', tone: 'emerald',
-    title: 'Ứng dụng .apk chiếm quyền điện thoại',
-    bait: '“Cài app VNeID bản mới theo link này để được hỗ trợ nhanh.”',
-    signs: [
-      'Tải app ngoài CH Play / App Store',
-      'App đòi quyền Trợ năng (Accessibility), đọc SMS',
-      'Máy nóng, tự mở ứng dụng, màn hình đơ bất thường',
-    ],
-    remember: 'Chỉ cài ứng dụng từ kho chính thức, không cấp quyền Trợ năng cho app lạ.',
-  },
+export const INBOX_MESSAGES: InboxMessage[] = [
+  { id: 'evn', sender: 'DIENLUC-HOTRO', channel: 'Tin nhắn SMS', isScam: true,
+    text: 'Điện lực thông báo: hộ của quý khách còn nợ cước, sẽ cắt điện sau 2 giờ. Thanh toán ngay tại evn-thanhtoan.top',
+    flags: ['sẽ cắt điện sau 2 giờ', 'evn-thanhtoan.top'],
+    why: 'Hù dọa thời gian gấp và gửi link đuôi .top. Hãy tra cước trên ứng dụng hoặc tổng đài chính thức của điện lực.' },
+  { id: 'otp-real', sender: 'Ngân hàng của bạn', channel: 'Tin nhắn SMS', isScam: false,
+    text: 'Ma OTP la 482913 cho giao dich 150,000 VND ban dang thuc hien. Tuyet doi KHONG cung cap ma nay cho bat ky ai.',
+    flags: ['KHONG cung cap ma nay cho bat ky ai'],
+    why: 'Không có link, không yêu cầu gửi lại mã, còn nhắc bạn giữ kín. Nếu bạn KHÔNG thực hiện giao dịch nào thì gọi ngân hàng ngay.' },
+  { id: 'police', sender: 'Cán bộ điều tra Minh', channel: 'Zalo, người lạ', isScam: true,
+    text: 'Anh chị liên quan đường dây rửa tiền. Giữ bí mật, chuyển toàn bộ tiền vào tài khoản tạm giữ để xác minh.',
+    flags: ['Giữ bí mật', 'chuyển toàn bộ tiền', 'tài khoản tạm giữ'],
+    why: 'Công an không làm việc qua Zalo, không có "tài khoản tạm giữ". Yêu cầu giữ bí mật là để bạn không hỏi người thân.' },
+  { id: 'job', sender: 'CSKH Tuyển CTV', channel: 'Telegram', isScam: true,
+    text: 'Việc nhẹ tại nhà: thả tim nhận 50.000đ. Đơn VIP chỉ cần nạp trước 500.000đ, hoàn 30% sau 5 phút.',
+    flags: ['nạp trước 500.000đ', 'hoàn 30% sau 5 phút'],
+    why: 'Trả ít tiền thật để tạo lòng tin, rồi bắt nạp đơn lớn và không cho rút.' },
+  { id: 'school', sender: 'Cô chủ nhiệm (đã lưu)', channel: 'Nhóm lớp', isScam: false,
+    text: 'Thứ Bảy này 8 giờ họp phụ huynh tại phòng 204. Anh chị sắp xếp đến đúng giờ giúp cô nhé.',
+    flags: [],
+    why: 'Chỉ thông báo lịch họp, không đòi tiền, không link, không hối thúc bất thường.' },
+  { id: 'deepfake', sender: 'Con trai (số lạ)', channel: 'Video call Messenger', isScam: true,
+    text: 'Mẹ ơi con bị tai nạn, điện thoại hỏng nên mượn nick bạn. Chuyển gấp 30 triệu vào số này, đừng gọi ba.',
+    flags: ['mượn nick bạn', 'Chuyển gấp 30 triệu', 'đừng gọi ba'],
+    why: 'Giọng và mặt có thể bị giả bằng AI. Cúp máy, gọi lại số cũ của con hoặc hỏi một câu chỉ gia đình biết.' },
+  { id: 'delivery', sender: 'Giao hàng nhanh 247', channel: 'Tin nhắn SMS', isScam: true,
+    text: 'Đơn hàng của bạn giao thất bại. Cập nhật địa chỉ và đóng phí 12.000đ tại giaohang-vn.cc/nhan',
+    flags: ['đóng phí 12.000đ', 'giaohang-vn.cc/nhan'],
+    why: 'Phí nhỏ là mồi để lấy số thẻ và OTP. Mở ứng dụng mua hàng để kiểm tra đơn.' },
+  { id: 'bill', sender: 'Chị Hà hàng xóm (đã lưu)', channel: 'Zalo', isScam: false,
+    text: 'Chiều chị qua lấy giúp em gói hàng gửi ở nhà bảo vệ nhé, em về muộn.',
+    flags: [],
+    why: 'Người quen, việc đời thường, không liên quan đến tiền hay tài khoản. Nếu sau đó họ xin chuyển tiền thì gọi xác nhận.' },
 ]
 
-// ---------------------------------------------------------------------------
-// Soi Thật / Giả
-// ---------------------------------------------------------------------------
 export const REAL_SITE_FACTS = [
   'Tên miền kết thúc bằng .gov.vn, chỉ cấp cho cơ quan Nhà nước.',
   'Không bắt tải tệp lạ (.apk, .exe).',
@@ -170,18 +126,6 @@ export const RULE_4B = [
   { code: 'B4', title: 'Báo cơ quan chức năng', detail: 'Giữ ảnh tin nhắn, số điện thoại, số tài khoản, biên lai rồi trình báo Công an phường/xã.' },
 ]
 
-export interface TimedStep { endsAt: number; title: string; detail: string }
-
-export const GOLDEN_MINUTE: TimedStep[] = [
-  { endsAt: 15, title: 'Ngắt kết nối ngay', detail: 'Bật Chế độ máy bay, tắt Wi-Fi và 4G/5G để cắt quyền điều khiển từ xa.' },
-  { endsAt: 30, title: 'Bít đường tiền', detail: 'Mượn máy khác gọi tổng đài ngân hàng (số mặt sau thẻ) để khóa thẻ, khóa tài khoản.' },
-  { endsAt: 45, title: 'Đổi mật khẩu trên máy sạch', detail: 'Đổi mật khẩu Email, Facebook, Zalo, ngân hàng; đăng xuất khỏi tất cả thiết bị.' },
-  { endsAt: 60, title: 'Lưu bằng chứng, báo Công an', detail: 'Chụp tin nhắn, số tài khoản, biên lai và trình báo Công an phường/xã gần nhất.' },
-]
-
-// ---------------------------------------------------------------------------
-// Kịch bản nhập vai
-// ---------------------------------------------------------------------------
 export interface ScenarioNode {
   messages: string[]
   choices?: Array<{ label: string; next: string }>

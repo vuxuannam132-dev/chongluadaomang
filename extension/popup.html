@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { width: 280px; margin: 0; padding: 16px; font: 14px/1.45 system-ui, sans-serif; background: #064E3B; color: #fff; }
+    h1 { font-size: 16px; margin: 0 0 12px; color: #BEF264; }
+    label { display: flex; justify-content: space-between; gap: 8px; padding: 10px 12px; margin-bottom: 8px; border-radius: 14px; background: #0B6148; font-weight: 700; cursor: pointer; }
+    button { width: 100%; padding: 10px; border: 0; border-radius: 99px; background: #BEF264; color: #064E3B; font-weight: 800; cursor: pointer; }
+    p { font-size: 12px; margin: 10px 0 0; }
+  </style>
+</head>
+<body>
+  <h1>🛡 Lá chắn chống lừa đảo</h1>
+  <label>Chặn cờ bạc <input type="checkbox" id="gambling"></label>
+  <label>Chặn lừa đảo <input type="checkbox" id="scam"></label>
+  <button id="refresh">Cập nhật danh sách</button>
+  <p id="status" role="status">Đang đọc trạng thái…</p>
+  <p>Nguồn: hostsVN (MIT), HaGeZi (GPL-3.0).</p>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

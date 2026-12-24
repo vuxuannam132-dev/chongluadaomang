@@ -6,7 +6,17 @@ import { analyzeInput, type ScanResult } from '@/lib/ai'
 import prisma from '@/lib/prisma'
 import { detectWAFViolation, detectSSRF, getClientIP } from '@/lib/waf'
 import { mockStore } from '@/lib/mock-store'
-import { dissectDomain, enrichDissectionWithScrapedContent, ScoringCriterion, DomainDissection } from '@/lib/domain-analyzer'
+import {
+  dissectDomain,
+  parseHost,
+  isOfficialHost,
+  FREE_HOSTING_SUFFIXES,
+  NO_PAGE_SIGNALS,
+  type ScoringCriterion,
+  type DomainDissection,
+} from '@/lib/domain-analyzer'
+import { lookupDomainAgeDays } from '@/lib/domain-age'
+import { applyAiOpinion, buildUrlResult } from '@/lib/scan-url'
 import { scrapeAndAnalyzeWebContent, ScrapedWebContent } from '@/lib/web-scraper'
 import {
   isKnownFeedThreat,
@@ -82,13 +92,63 @@ function buildRealNetworkWhois(geo: ResolvedHostGeo | null | undefined): Record<
   return out
 }
 
-// Comprehensive Vietnamese Scam & Gambling Heuristic Engine
+/** URL: gom bằng chứng (danh sách đen, tuổi tên miền, nội dung trang, chuyển hướng) rồi chấm. */
+async function assessUrl(
+  input: string,
+  normalized: string,
+  sha256: string,
+  scraped: ScrapedWebContent | undefined,
+  geo: ResolvedHostGeo | null
+): Promise<ExtendedScanResult & { dissection: DomainDissection }> {
+  const host = parseHost(input)
+  const official = isOfficialHost(host)
+  // Nền tảng dùng chung (chính thống) không bị chặn cả tên miền chỉ vì một đường dẫn xấu.
+  const feed = official ? undefined : isKnownFeedThreat(input)
+  const sharedHosting = FREE_HOSTING_SUFFIXES.some((s) => host.endsWith(`.${s}`))
+  const domainAgeDays = official || sharedHosting ? null : await lookupDomainAgeDays(host)
+  const dissection = dissectDomain(input, {
+    page: scraped?.signals ?? NO_PAGE_SIGNALS,
+    feedSource: feed?.sourceFeed ?? null,
+    domainAgeDays,
+    redirectedHost: scraped?.success ? parseHost(scraped.finalUrl) : null,
+  })
+
+  const whoisData: Record<string, string> = {
+    'Tiêu đề trang': scraped?.title || 'Không đọc được',
+    'Tuổi tên miền': domainAgeDays === null ? 'Không tra được' : `${domainAgeDays} ngày`,
+    ...buildRealNetworkWhois(geo),
+  }
+  const result = buildUrlResult(dissection, {
+    domainAge: domainAgeDays ?? undefined,
+    ipCountry: geo?.country || undefined,
+    asn: geo?.asn || geo?.isp || undefined,
+    redirectChain: scraped?.redirectChain || [normalized],
+    sha256,
+    whoisData,
+  })
+  return { ...result, criteria: dissection.criteria, dissection, scrapedContent: scraped }
+}
+
+const RESERVED_TLDS = ['example', 'test', 'invalid']
+
+/** Chỉ bằng chứng cứng mới được ghi vào bản đồ đe dọa; phỏng đoán của AI thì không. */
+async function recordConfirmedThreat(url: string, dissection: DomainDissection, summary: string): Promise<void> {
+  // Tên miền dành riêng cho ví dụ/thử nghiệm không phải mối đe dọa thật.
+  if (dissection.verdict !== 'DANGEROUS' || RESERVED_TLDS.includes(dissection.tld)) return
+  try {
+    const tax = classifyThreatDomain(url)
+    const group = dissection.isGambling ? 'GAMBLING_BRAND' : tax.group === 'GAMBLING_BRAND' ? 'CLONE_PLATFORM' : tax.group
+    await recordUserScanThreat({ url, brand: dissection.impersonatedBrand || tax.label, group, summary })
+  } catch (err) {
+    console.error('[ScanRoute] Failed to record dangerous URL threat:', err)
+  }
+}
+
+// Heuristic cho ảnh, số tài khoản và tin nhắn
 function analyzeVietnameseScamHeuristics(
   type: string,
   normalized: string,
-  raw: string,
-  scraped?: ScrapedWebContent,
-  resolvedGeo?: ResolvedHostGeo | null
+  raw: string
 ): ExtendedScanResult {
   const lower = raw.toLowerCase()
   const hash = classifyInput(raw).hash || 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
@@ -121,225 +181,6 @@ function analyzeVietnameseScamHeuristics(
         newsEvidence: [],
       },
       scamCategory: 'UNKNOWN',
-    }
-  }
-
-  // If input is URL, run Deep Domain Dissection, Live Threat Feed Match & Scraped Content Enrichment
-  if (type === 'URL') {
-    let dissection = dissectDomain(raw)
-    if (scraped && scraped.success) {
-      dissection = enrichDissectionWithScrapedContent(dissection, scraped)
-    }
-
-    const liveFeedMatch = isKnownFeedThreat(raw)
-    const taxonomyMatch = classifyThreatDomain(raw)
-
-    // 0. Direct hit in OpenPhish / URLhaus / SOC Threat Feed
-    if (liveFeedMatch) {
-      const isGamblingHit = liveFeedMatch.threatGroup === 'GAMBLING_BRAND'
-      return {
-        verdict: 'DANGEROUS',
-        riskScore: 98,
-        simpleSummary: {
-          headline: isGamblingHit
-            ? `⛔ CẢNH BÁO NGUY HIỂM: Phát hiện trang cờ bạc vi phạm pháp luật (${liveFeedMatch.targetedBrand})!`
-            : `⛔ CẢNH BÁO NGUY HIỂM: Tên miền nằm trong danh sách đen ${liveFeedMatch.sourceFeed} (${liveFeedMatch.targetedBrand})!`,
-          twoLineSummary: `Hệ thống tình báo thời gian thực ghi nhận tên miền này đang hoạt động độc hại từ máy chủ ${liveFeedMatch.serverIp || 'nước ngoài'} (${liveFeedMatch.sourceCountry || 'Offshore'}).`,
-          actionItems: [
-            'Đóng trang web ngay lập tức, tuyệt đối không đăng nhập hoặc nạp tiền',
-            'Không tải bất kỳ tệp tin nào từ đường dẫn này về thiết bị',
-            'Đổi mật khẩu ngay nếu bạn đã lỡ nhập thông tin tài khoản trước đó',
-          ],
-        },
-        technicalDetails: {
-          inputType: 'URL',
-          ipCountry: liveFeedMatch.sourceCountry || resolvedGeo?.country || undefined,
-          asn: liveFeedMatch.asn || resolvedGeo?.asn || resolvedGeo?.isp || undefined,
-          redirectChain: scraped?.redirectChain || [normalized],
-          sha256: hash,
-          whoisData: {
-            'Nguồn phát hiện': liveFeedMatch.sourceFeed,
-            'Địa chỉ IP máy chủ': liveFeedMatch.serverIp || resolvedGeo?.ip || 'Không xác định',
-            'Đối tượng phân loại': liveFeedMatch.targetedBrand || taxonomyMatch.label,
-            'Hạ tầng mạng (ASN)': liveFeedMatch.asn || resolvedGeo?.asn || resolvedGeo?.isp || 'Không xác định',
-          },
-        },
-        contextMismatch: {
-          detected: true,
-          claimedIdentity: liveFeedMatch.targetedBrand || undefined,
-          mismatchExplanation: `Tên miền đã bị đánh dấu độc hại trên nguồn cấp ${liveFeedMatch.sourceFeed}.`,
-          newsEvidence: ['https://openphish.com', 'https://canhbao.ncsc.gov.vn'],
-        },
-        scamCategory: isGamblingHit ? 'GAMBLING_FRAUD' : 'PHISHING',
-        criteria: dissection.criteria,
-        dissection,
-        scrapedContent: scraped,
-      }
-    }
-
-    // 1. Gambling / Betting Detection (Domain analyzer OR 100+ Gambling Brand Taxonomy)
-    if (dissection.isGambling || taxonomyMatch.group === 'GAMBLING_BRAND') {
-      return {
-        verdict: 'DANGEROUS',
-        riskScore: 98,
-        simpleSummary: {
-          headline: '⛔ CẢNH BÁO NGUY HIỂM: Phát hiện trang cờ bạc, tài xỉu, Casino Slots trái phép!',
-          twoLineSummary: `Hệ thống nhận diện thương hiệu cờ bạc vi phạm pháp luật (${dissection.gamblingType || taxonomyMatch.label}). Pháp luật Việt Nam nghiêm cấm mọi hình thức đánh bạc qua mạng; nguy cơ cực cao bị thao túng thuật toán và mất trắng tiền nạp.`,
-          actionItems: [
-            'Tuyệt đối không đăng ký, không nạp tiền qua ví MoMo/Zalo/STK trên trang này',
-            'Thoát khỏi trang ngay để tránh bị cài cắm mã độc và thu thập danh bạ',
-            'Cảnh báo người thân về bẫy cờ bạc trực tuyến trá hình này',
-          ],
-        },
-        technicalDetails: {
-          inputType: 'URL',
-          ipCountry: resolvedGeo?.country || undefined,
-          asn: resolvedGeo?.asn || resolvedGeo?.isp || undefined,
-          redirectChain: scraped?.redirectChain || [normalized],
-          sha256: hash,
-          whoisData: {
-            'Tiêu đề trang (HTML Title)': scraped?.title || taxonomyMatch.label,
-            ...buildRealNetworkWhois(resolvedGeo),
-            'Phân loại pháp lý': 'Thương hiệu cờ bạc vi phạm pháp luật (Điều 321, 322 BLHS)',
-            'Từ khóa nhận diện':
-              dissection.extractedKeywords.concat(scraped?.detectedKeywords || []).join(', ') || taxonomyMatch.label,
-          },
-        },
-        contextMismatch: {
-          detected: true,
-          claimedIdentity: taxonomyMatch.label,
-          mismatchExplanation:
-            'Đây là tổ chức cờ bạc trực tuyến bất hợp pháp tại Việt Nam, không phải thương hiệu hợp pháp.',
-          newsEvidence: ['https://vnexpress.net/triet-pha-duong-day-danh-bac-nghin-ty'],
-        },
-        scamCategory: 'GAMBLING_FRAUD',
-        criteria: dissection.criteria,
-        dissection,
-        scrapedContent: scraped,
-      }
-    }
-
-    // 2. Official Safe Whitelist (check BEFORE generic clone/impersonation fallback)
-    const isSafeDomain =
-      /(gov\.vn|ncsc\.gov\.vn|vietcombank\.com\.vn|techcombank\.com|bidv\.com\.vn|mbbank\.com\.vn|momo\.vn|vnexpress\.net|tuoitre\.vn|dantri\.com\.vn|chinhphu\.vn|google\.com|facebook\.com|zalo\.me|netflix\.com|spotify\.com)$/i.test(
-        normalized.replace(/\/.*$/, '')
-      )
-    if (isSafeDomain) {
-      return {
-        verdict: 'SAFE',
-        riskScore: 0,
-        simpleSummary: {
-          headline: '✓ AN TOÀN: Địa chỉ chính thức đã được xác thực',
-          twoLineSummary:
-            'Đây là cổng thông tin hoặc dịch vụ số chính thức, đã đăng ký chứng nhận tín nhiệm mạng và sở hữu tên miền hợp lệ.',
-          actionItems: [
-            'Bạn có thể an tâm truy cập và sử dụng dịch vụ bình thường',
-            'Luôn kiểm tra đúng thanh địa chỉ trình duyệt hiển thị biểu tượng ổ khóa an toàn',
-            'Không chia sẻ mật khẩu ngân hàng hoặc mã OTP cho bất kỳ ai',
-          ],
-        },
-        technicalDetails: {
-          inputType: 'URL',
-          ipCountry: resolvedGeo?.country || undefined,
-          asn: resolvedGeo?.asn || resolvedGeo?.isp || undefined,
-          redirectChain: [normalized],
-          sha256: hash,
-          whoisData: {
-            ...buildRealNetworkWhois(resolvedGeo),
-            'Trạng thái tên miền': 'Tên miền tổ chức/dịch vụ chính thống',
-          },
-        },
-        contextMismatch: {
-          detected: false,
-          newsEvidence: [],
-        },
-        scamCategory: 'UNKNOWN',
-        criteria: dissection.criteria,
-        dissection,
-        scrapedContent: scraped,
-      }
-    }
-
-    // 3. Typosquatting / Brand Impersonation / Clone Web
-    if (dissection.impersonatedBrand || raw.toLowerCase().includes('clone')) {
-      const targetName = dissection.impersonatedBrand || taxonomyMatch.label
-      return {
-        verdict: 'DANGEROUS',
-        riskScore: 94,
-        simpleSummary: {
-          headline: `⛔ CẢNH BÁO NGUY HIỂM: Phát hiện web giả mạo / Clone ${targetName}!`,
-          twoLineSummary: `Tên miền cố tình đặt nhái hoặc sao chép giao diện ${targetName} để lừa người dùng đăng nhập tài khoản, chiếm đoạt mật khẩu và mã OTP.`,
-          actionItems: [
-            'Không nhập tên đăng nhập, mật khẩu hoặc mã OTP vào trang này',
-            'Chỉ truy cập thông qua website hoặc ứng dụng chính thức của thương hiệu',
-            'Đổi mật khẩu ngay nếu bạn đã lỡ điền thông tin',
-          ],
-        },
-        technicalDetails: {
-          inputType: 'URL',
-          ipCountry: resolvedGeo?.country || undefined,
-          asn: resolvedGeo?.asn || resolvedGeo?.isp || undefined,
-          redirectChain: scraped?.redirectChain || [normalized],
-          sha256: hash,
-          whoisData: {
-            ...buildRealNetworkWhois(resolvedGeo),
-            'Đối tượng bị nhắm đến': targetName,
-          },
-        },
-        contextMismatch: {
-          detected: true,
-          claimedIdentity: targetName,
-          mismatchExplanation: `Tên miền không thuộc sở hữu chính thức của ${targetName}.`,
-          newsEvidence: ['https://canhbao.ncsc.gov.vn'],
-        },
-        scamCategory: 'PHISHING',
-        criteria: dissection.criteria,
-        dissection,
-        scrapedContent: scraped,
-      }
-    }
-
-    // General URL return with real computed score & criteria
-    return {
-      verdict: dissection.verdict,
-      riskScore: 100 - dissection.computedScore,
-      simpleSummary: {
-        headline:
-          dissection.verdict === 'SAFE'
-            ? '✓ Chưa ghi nhận dấu hiệu lừa đảo nguy hiểm'
-            : '⚠️ CẦN CHÚ Ý: Tên miền mới, cần thận trọng trước khi cung cấp thông tin',
-        twoLineSummary:
-          dissection.verdict === 'SAFE'
-            ? 'Hệ thống đối chiếu cơ sở dữ liệu quốc gia chưa phát hiện báo cáo tiêu cực nào liên quan đến chỉ số này.'
-            : 'Tên miền chưa có chứng nhận bảo hộ chính thống hoặc sử dụng hạ tầng DNS tối giản.',
-        actionItems: [
-          'Vẫn luôn duy trì cảnh giác khi thực hiện giao dịch tài chính online',
-          'Không cung cấp mật khẩu hoặc mã OTP cho bất kỳ ai qua tin nhắn',
-          'Lưu lại trang Digital Shield — Lá Chắn Số Hóa để kiểm tra mỗi khi có nghi ngờ',
-        ],
-      },
-      technicalDetails: {
-        inputType: 'URL',
-        ipCountry: resolvedGeo?.country || undefined,
-        asn: resolvedGeo?.asn || resolvedGeo?.isp || undefined,
-        redirectChain: scraped?.redirectChain || [normalized],
-        sha256: hash,
-        whoisData: {
-          'Đuôi tên miền': dissection.tld || '—',
-          'Tiêu đề trang': scraped?.title || 'Không đọc được tiêu đề trang',
-          ...buildRealNetworkWhois(resolvedGeo),
-          'Trạng thái rủi ro': dissection.verdict === 'SAFE' ? 'An toàn' : 'Cần chú ý',
-          'Mã băm SHA-256': hash,
-        },
-      },
-      contextMismatch: {
-        detected: false,
-        newsEvidence: [],
-      },
-      scamCategory: 'UNKNOWN',
-      criteria: dissection.criteria,
-      dissection,
-      scrapedContent: scraped,
     }
   }
 
@@ -645,15 +486,15 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const heuristicBaseline = analyzeVietnameseScamHeuristics(
-    classified.type,
-    classified.normalized,
-    inputToAnalyze,
-    scrapedData,
-    resolvedGeo
-  )
   const scanHash =
     classified.hash || createHash('sha256').update(inputToAnalyze.trim().toLowerCase()).digest('hex')
+
+  const urlAssessment =
+    classified.type === 'URL'
+      ? await assessUrl(inputToAnalyze, classified.normalized, scanHash, scrapedData, resolvedGeo)
+      : undefined
+  const heuristicBaseline: ExtendedScanResult =
+    urlAssessment ?? analyzeVietnameseScamHeuristics(classified.type, classified.normalized, inputToAnalyze)
 
   // 4. Call OpenAI API for all input types and combine with deterministic safety floors
   if (hasRealOpenAiKey) {
@@ -673,78 +514,46 @@ export async function POST(request: NextRequest) {
         detectedKeywords: scrapedData?.detectedKeywords,
       })
 
-      let dissection: DomainDissection | undefined = heuristicBaseline.dissection
-      let criteria: ScoringCriterion[] | undefined = heuristicBaseline.criteria
-
-      if (classified.type === 'URL' && !dissection) {
-        dissection = dissectDomain(inputToAnalyze)
-        if (scrapedData && scrapedData.success) {
-          dissection = enrichDissectionWithScrapedContent(dissection, scrapedData)
+      let merged: ScanResult
+      if (urlAssessment) {
+        merged = applyAiOpinion(urlAssessment, urlAssessment.dissection, aiResult)
+      } else {
+        // Ảnh/tin nhắn/số tài khoản: AI không được hạ mức "nguy hiểm" của heuristic.
+        const mustForceDangerous = heuristicBaseline.verdict === 'DANGEROUS'
+        merged = {
+          ...aiResult,
+          verdict: mustForceDangerous ? 'DANGEROUS' : aiResult.verdict,
+          riskScore: mustForceDangerous ? Math.max(heuristicBaseline.riskScore, aiResult.riskScore) : aiResult.riskScore,
+          scamCategory: aiResult.scamCategory !== 'UNKNOWN' ? aiResult.scamCategory : heuristicBaseline.scamCategory,
+          simpleSummary:
+            mustForceDangerous && aiResult.verdict !== 'DANGEROUS' ? heuristicBaseline.simpleSummary : aiResult.simpleSummary,
+          technicalDetails: {
+            ...aiResult.technicalDetails,
+            inputType: classified.type as ScanResult['technicalDetails']['inputType'],
+            whoisData: { ...heuristicBaseline.technicalDetails.whoisData, ...aiResult.technicalDetails.whoisData },
+          },
         }
-        criteria = dissection.criteria
       }
-
-      // Deterministic Security Override: if OpenPhish / Gambling / Blacklist caught it, never let AI downgrade DANGEROUS
-      const mustForceDangerous = heuristicBaseline.verdict === 'DANGEROUS'
-      const mergedVerdict = mustForceDangerous ? 'DANGEROUS' : aiResult.verdict
-      const mergedRiskScore = mustForceDangerous
-        ? Math.max(heuristicBaseline.riskScore, aiResult.riskScore)
-        : aiResult.riskScore
-      const mergedCategory =
-        heuristicBaseline.scamCategory === 'GAMBLING_FRAUD'
-          ? 'GAMBLING_FRAUD'
-          : aiResult.scamCategory !== 'UNKNOWN'
-          ? aiResult.scamCategory
-          : heuristicBaseline.scamCategory
-
       const latencyMs = Math.max(120, Date.now() - start)
-      const finalSummary =
-        mustForceDangerous && aiResult.verdict !== 'DANGEROUS'
-          ? heuristicBaseline.simpleSummary
-          : aiResult.simpleSummary
-      const finalTechnicalDetails = {
-        ...aiResult.technicalDetails,
-        inputType: classified.type as ScanResult['technicalDetails']['inputType'],
-        whoisData: {
-          ...heuristicBaseline.technicalDetails.whoisData,
-          ...aiResult.technicalDetails.whoisData,
-        },
-      }
 
       void persistScanToDb({
         inputHash: scanHash,
         inputType: classified.type,
         rawInput: inputToAnalyze,
-        riskScore: mergedRiskScore,
-        verdict: mergedVerdict,
-        simpleSummary: finalSummary,
-        technicalDetails: finalTechnicalDetails,
+        riskScore: merged.riskScore,
+        verdict: merged.verdict,
+        simpleSummary: merged.simpleSummary,
+        technicalDetails: merged.technicalDetails,
         latencyMs,
       })
-
-      if (classified.type === 'URL' && mergedVerdict === 'DANGEROUS') {
-        try {
-          const tax = classifyThreatDomain(inputToAnalyze)
-          await recordUserScanThreat({
-            url: inputToAnalyze,
-            brand: tax.label,
-            group: tax.group,
-            summary: finalSummary.twoLineSummary || finalSummary.headline,
-          })
-        } catch (err) {
-          console.error('[ScanRoute] Failed to record dangerous URL threat:', err)
-        }
+      if (urlAssessment) {
+        await recordConfirmedThreat(inputToAnalyze, urlAssessment.dissection, merged.simpleSummary.twoLineSummary)
       }
 
       return NextResponse.json({
-        ...aiResult,
-        verdict: mergedVerdict,
-        riskScore: mergedRiskScore,
-        scamCategory: mergedCategory,
-        simpleSummary: finalSummary,
-        technicalDetails: finalTechnicalDetails,
-        criteria: criteria || [],
-        dissection,
+        ...merged,
+        criteria: urlAssessment?.criteria ?? heuristicBaseline.criteria ?? [],
+        dissection: urlAssessment?.dissection,
         scrapedContent: scrapedData,
         cached: false,
         latencyMs,
@@ -768,18 +577,8 @@ export async function POST(request: NextRequest) {
     latencyMs,
   })
 
-  if (classified.type === 'URL' && heuristicBaseline.verdict === 'DANGEROUS') {
-    try {
-      const tax = classifyThreatDomain(inputToAnalyze)
-      await recordUserScanThreat({
-        url: inputToAnalyze,
-        brand: tax.label,
-        group: tax.group,
-        summary: heuristicBaseline.simpleSummary.twoLineSummary || heuristicBaseline.simpleSummary.headline,
-      })
-    } catch (err) {
-      console.error('[ScanRoute] Failed to record heuristic dangerous URL threat:', err)
-    }
+  if (urlAssessment) {
+    await recordConfirmedThreat(inputToAnalyze, urlAssessment.dissection, heuristicBaseline.simpleSummary.twoLineSummary)
   }
 
   return NextResponse.json({

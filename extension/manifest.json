@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Lá chắn chống lừa đảo",
+  "version": "1.0.0",
+  "description": "Chặn tên miền lừa đảo và cờ bạc ngay trên máy, không gửi lịch sử duyệt web đi đâu.",
+  "permissions": ["declarativeNetRequest", "storage", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "Lá chắn chống lừa đảo" },
+  "web_accessible_resources": [{ "resources": ["blocked.html"], "matches": ["<all_urls>"] }]
+}

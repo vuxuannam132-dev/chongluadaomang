@@ -1,5 +1,6 @@
 'use client'
 
+import { createPortal } from 'react-dom'
 import { useEffect, useState, useRef } from 'react'
 import { Terminal, Shield, Loader2, X } from 'lucide-react'
 import { LucianStepper } from './lucian-stepper'
@@ -311,7 +312,8 @@ export function MacbookScannerModal({
 
   if (!isOpen) return null
 
-  return (
+  // Đưa popup ra <body>: nằm trong khối đầu trang thì z-index bị khối phía sau vẽ đè.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-md animate-in fade-in duration-200">
       <div className="w-full max-w-2xl bg-[#0B0F17] text-slate-100 rounded-2xl macbook-window border border-slate-700/80 shadow-2xl overflow-hidden flex flex-col">
         {/* macOS Titlebar */}
@@ -404,6 +406,7 @@ export function MacbookScannerModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

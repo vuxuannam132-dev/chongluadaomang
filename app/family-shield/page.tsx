@@ -1,10 +1,11 @@
 import { FamilyShieldClient } from '@/components/family-shield-client'
 import { ShieldCheck } from 'lucide-react'
+import { parseDohUrl } from '@/lib/shield-config'
 import { Padlock3DProp, Key3DProp } from '@/components/cyber-floating-props'
 
 export const metadata = {
   title: 'Giải Pháp An Toàn Cho Cả Nhà | Phòng tránh lừa đảo',
-  description: 'Bảo vệ cả gia đình bạn — tải ứng dụng, cài đặt bộ lọc DNS tự động chặn web độc hại trên iPhone, Android và Router.',
+  description: 'Bảo vệ cả gia đình bạn — chặn tên miền lừa đảo, cờ bạc trên iPhone, Android, Windows, Chrome và modem.',
 }
 
 export default function FamilyShieldPage() {
@@ -12,8 +13,8 @@ export default function FamilyShieldPage() {
     <div className="min-h-screen flex flex-col">
       {/* Emerald Hero Header Banner */}
       <section className="relative py-14 sm:py-20 px-4 sm:px-6 bg-section-emerald overflow-hidden border-b border-white/20">
-        <Padlock3DProp className="absolute top-8 left-8 2xl:left-16" delay="0s" />
-        <Key3DProp className="absolute bottom-8 right-8 2xl:right-16" delay="1.2s" />
+        <Padlock3DProp className="hidden lg:flex absolute top-8 left-8 2xl:left-16" delay="0s" />
+        <Key3DProp className="hidden lg:flex absolute bottom-8 right-8 2xl:right-16" delay="1.2s" />
 
         <div className="relative z-10 max-w-5xl mx-auto text-center space-y-4">
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#BEF264] border-2 border-[#064E3B] text-xs font-mono font-black text-[#064E3B] uppercase shadow-[0_3px_0_#064E3B]">
@@ -34,7 +35,7 @@ export default function FamilyShieldPage() {
       {/* Main Content on Technical Grid */}
       <section className="flex-1 py-12 sm:py-16 px-4 sm:px-6 bg-section-tech">
         <div className="max-w-6xl mx-auto">
-          <FamilyShieldClient />
+          <FamilyShieldClient doh={parseDohUrl(process.env.NEXT_PUBLIC_DOH_URL)?.href ?? null} />
         </div>
       </section>
     </div>

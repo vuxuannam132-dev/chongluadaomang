@@ -45,7 +45,7 @@
     --text-primary: #0F172A;
     --text-secondary: #475569;
     --border-subtle: #E2E8F0;
-    --brand-emerald: #1F8A65;
+    --brand-emerald: #1D825F;
     --brand-emerald-dark: #115E44;
     --brand-lime: #BEF264;
     --brand-lime-text: #064E3B;
@@ -563,4 +563,17 @@
     transition-duration: .001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Linh vật khiên ở trang chủ */
+@keyframes buddyFloat { 50% { translate: 0 -8px; rotate: 2deg; } }
+.buddy-float { animation: buddyFloat 4s ease-in-out infinite; filter: drop-shadow(0 8px 10px rgba(4, 47, 36, .35)); }
+.buddy-think { animation-duration: .8s; }
+
+/* Điện thoại: chừa chỗ cho thanh đáy, bỏ hiệu ứng tốn GPU để cuộn mượt */
+@media (max-width: 767px) {
+  body { padding-bottom: calc(4rem + env(safe-area-inset-bottom)); }
+  .backdrop-blur-md, .backdrop-blur-sm { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  textarea, input, select { font-size: 16px !important; }
+  .scrollbar-none { scrollbar-width: none; }
 }

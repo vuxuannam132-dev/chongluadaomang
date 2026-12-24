@@ -18,7 +18,9 @@
     "verify": "tsx scripts/verify-system.ts",
     "admin:app": "npm --prefix admin-desktop start",
     "admin:build-win": "npm --prefix admin-desktop run build:win",
-    "test": "node --import tsx --test tests/kiem-chung.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "dns:build": "node scripts/build-dns-blocklist.mjs",
+    "dns:deploy": "node scripts/build-dns-blocklist.mjs && npx --yes wrangler@4 deploy -c worker/wrangler.toml"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

@@ -2,9 +2,9 @@
 
 import React, { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Check, Pause, Play, RotateCcw, Search, ShieldCheck } from 'lucide-react'
-import { GOLDEN_MINUTE, RULE_3D, RULE_4B, RULE_TAC_TIM_TU } from '@/lib/kiem-chung/content'
-import { getActivePhase, getNextTabIndex } from '@/lib/kiem-chung/logic'
+import { Check, Search, ShieldCheck } from 'lucide-react'
+import { RULE_3D, RULE_4B, RULE_TAC_TIM_TU } from '@/lib/kiem-chung/content'
+import { getNextTabIndex } from '@/lib/kiem-chung/logic'
 import { playSound } from '@/lib/kiem-chung/sound'
 import { SectionHeading, Reveal } from './shared'
 import { LogStack3D, Padlock3D } from './objects-3d'
@@ -17,8 +17,6 @@ const LAYERS = [
 ] as const
 
 const PAUSE_SECONDS = 5
-const TICK_MS = 100
-const MINUTE = GOLDEN_MINUTE[GOLDEN_MINUTE.length - 1].endsAt
 
 function Layer3D() {
   return (
@@ -110,84 +108,6 @@ function Layer4B() {
   )
 }
 
-function GoldenMinute() {
-  const [elapsed, setElapsed] = useState(0)
-  const [running, setRunning] = useState(false)
-  const active = getActivePhase(GOLDEN_MINUTE, elapsed)
-  const finished = elapsed >= MINUTE
-  const started = running || elapsed > 0
-
-  useEffect(() => {
-    if (!running || finished) return
-    // Đo theo đồng hồ thật vì trình duyệt làm chậm interval ở tab nền.
-    let last = Date.now()
-    const timer = setInterval(() => {
-      const now = Date.now()
-      const delta = (now - last) / 1000
-      last = now
-      setElapsed((v) => Math.min(MINUTE, v + delta))
-    }, TICK_MS)
-    return () => clearInterval(timer)
-  }, [running, finished])
-
-  useEffect(() => {
-    if (started) playSound(finished ? 'win' : 'message')
-  }, [active, finished]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggle = () => {
-    if (finished) setElapsed(0)
-    setRunning(finished || !running)
-  }
-  const reset = () => {
-    setRunning(false)
-    setElapsed(0)
-  }
-
-  return (
-    <Reveal className="rounded-3xl bg-[#064E3B] border-2 border-[#BEF264] p-5 sm:p-8 text-white space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h3 className="text-2xl font-black">Mô phỏng 60 giây vàng ngăn mất tiền</h3>
-          <p className="text-sm">Bấm bắt đầu và làm theo từng bước khi đồng hồ chạy. Có thể bấm vào một bước để nhảy tới.</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span role="timer" className="font-mono text-4xl font-black text-[#BEF264] w-[88px] text-right">{Math.ceil(MINUTE - elapsed)}s</span>
-          <button type="button" onClick={toggle} className="kc-focus inline-flex items-center gap-2 rounded-full bg-[#BEF264] px-5 py-3 text-sm font-black text-[#064E3B] cursor-pointer">
-            {running && !finished ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-            {running && !finished ? 'Tạm dừng' : finished ? 'Chạy lại' : 'Bắt đầu'}
-          </button>
-          <button type="button" onClick={reset} aria-label="Đặt lại đồng hồ" className="kc-focus rounded-full border border-white/50 p-3 cursor-pointer">
-            <RotateCcw className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      <div className="h-3 rounded-full bg-black/40 overflow-hidden">
-        <div className="h-full bg-[#BEF264]" style={{ width: `${(elapsed / MINUTE) * 100}%` }} />
-      </div>
-
-      <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {GOLDEN_MINUTE.map((step, i) => {
-          const current = started && i === active
-          const passed = i < active
-          const from = i === 0 ? 0 : GOLDEN_MINUTE[i - 1].endsAt
-          return (
-            <li key={step.title}>
-              <button type="button" onClick={() => setElapsed(from)} aria-current={current ? 'step' : undefined} className={`kc-focus w-full h-full text-left rounded-2xl p-4 border-2 cursor-pointer space-y-2 transition-all ${current ? 'bg-white text-[#064E3B] border-[#BEF264] -translate-y-1.5 shadow-xl' : 'bg-[#043629] text-white border-white/25'}`}>
-                <span className="inline-block rounded-full bg-[#BEF264] px-2.5 py-0.5 font-mono text-[11px] font-black text-[#064E3B]">
-                  {passed ? '✓ ' : ''}{from}s – {step.endsAt}s
-                </span>
-                <span className="block font-black leading-snug">{step.title}</span>
-                <span className="block text-xs leading-relaxed">{step.detail}</span>
-              </button>
-            </li>
-          )
-        })}
-      </ol>
-    </Reveal>
-  )
-}
-
 export function GoldenRules() {
   const [layer, setLayer] = useState(0)
 
@@ -232,8 +152,6 @@ export function GoldenRules() {
           {layer === 1 && <LayerPause />}
           {layer === 2 && <Layer4B />}
         </div>
-
-        <GoldenMinute />
 
         <Reveal className="flex flex-col md:flex-row items-center justify-between gap-5 rounded-3xl border-2 border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
           <p className="text-lg font-black text-[var(--text-primary)] text-center md:text-left">Đang có link hoặc tin nhắn khả nghi cần giải mã ngay?</p>

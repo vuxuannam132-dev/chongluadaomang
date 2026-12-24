@@ -1,0 +1,6 @@
+name = "chongluadao-dns"
+main = "index.ts"
+compatibility_date = "2026-01-01"
+# Không ghi nhật ký truy vấn: lịch sử duyệt web của người dùng không được lưu.
+[observability]
+enabled = false

@@ -1,6 +1,9 @@
 // lib/web-scraper.ts
 // Real-time server-side Web Content & Source Code Scraper for Forensic Deep-Scan
 
+import { NO_PAGE_SIGNALS, type PageSignals } from './domain-analyzer'
+import { detectSSRF } from './waf'
+
 export interface ScrapedWebContent {
   success: boolean
   url: string
@@ -18,6 +21,7 @@ export interface ScrapedWebContent {
   formDestinations: string[]
   serverBanner?: string
   rawSnippet: string
+  signals?: PageSignals
   error?: string
 }
 
@@ -38,6 +42,64 @@ const PHISHING_TERMS = [
   'nhận quà tri ân khách hàng', 'bấm vào đây để nhận tiền', 'khoản vay ưu đãi giải ngân ngay'
 ]
 
+const BETTING_ACTIONS = ['nạp tiền', 'rút tiền', 'đặt cược', 'hoàn trả', 'đăng ký ngay', 'khuyến mãi nạp', 'tỷ lệ cược']
+const WARNING_TERMS = ['cảnh báo', 'phòng tránh', 'phòng chống', 'lừa đảo', 'triệt phá', 'công an', 'vi phạm pháp luật', 'cảnh giác']
+const MAX_HTML_CHARS = 600_000
+
+const stripMarkup = (html: string) =>
+  html
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, ' ')
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+
+const baseDomain = (host: string) => host.split('.').slice(-2).join('.')
+
+function findExternalFormHost(html: string, pageUrl: string): string | null {
+  for (const match of html.matchAll(/<form[^>]+action=["'](https?:\/\/[^"']+)["']/gi)) {
+    try {
+      const target = new URL(match[1]).hostname
+      if (baseDomain(target) !== baseDomain(new URL(pageUrl).hostname)) return target
+    } catch {
+      // Địa chỉ biểu mẫu hỏng: bỏ qua.
+    }
+  }
+  return null
+}
+
+/** Rút ra hành vi của trang từ mã HTML (không kết luận, chỉ đếm bằng chứng). */
+export function extractPageSignals(html: string, pageUrl: string): PageSignals {
+  const source = html.slice(0, MAX_HTML_CHARS)
+  const text = `${source.match(/<meta[^>]*content=["']([^"']*)["']/i)?.[1] ?? ''} ${stripMarkup(source)}`.toLowerCase()
+  const count = (terms: string[]) => terms.filter((t) => text.includes(t)).length
+  return {
+    fetched: true,
+    gamblingTerms: count(GAMBLING_TERMS),
+    bettingActions: count(BETTING_ACTIONS),
+    warningHits: count(WARNING_TERMS),
+    phishingTerms: count(PHISHING_TERMS),
+    passwordField: /<input[^>]+type=["']password["']/i.test(source),
+    otpField: /<input[^>]+(name|id|placeholder|autocomplete)=["'][^"']*(otp|one-time-code)/i.test(source),
+    externalFormHost: findExternalFormHost(source, pageUrl),
+    apkLink: /href=["'][^"']+\.apk(\?[^"']*)?["']/i.test(source),
+  }
+}
+
+const MAX_REDIRECTS = 5
+
+/** Theo chuyển hướng từng bước để trang lạ không dẫn máy chủ vào địa chỉ nội bộ. */
+async function fetchFollowingSafeRedirects(startUrl: string, init: RequestInit) {
+  let url = startUrl
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (detectSSRF(url)) throw new Error('Địa chỉ chuyển hướng nằm trong dải IP cấm')
+    const res = await fetch(url, { ...init, redirect: 'manual' })
+    const location = res.headers.get('location')
+    if (res.status < 300 || res.status >= 400 || !location) return { res, finalUrl: url }
+    url = new URL(location, url).toString()
+  }
+  throw new Error('Trang chuyển hướng quá nhiều lần')
+}
+
 export async function scrapeAndAnalyzeWebContent(targetUrl: string): Promise<ScrapedWebContent> {
   const normalizedUrl = targetUrl.startsWith('http') ? targetUrl : `https://${targetUrl}`
   const redirectChain: string[] = [normalizedUrl]
@@ -45,7 +107,7 @@ export async function scrapeAndAnalyzeWebContent(targetUrl: string): Promise<Scr
   const timeout = setTimeout(() => controller.abort(), 3500)
 
   try {
-    const res = await fetch(normalizedUrl, {
+    const { res, finalUrl } = await fetchFollowingSafeRedirects(normalizedUrl, {
       method: 'GET',
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -54,12 +116,10 @@ export async function scrapeAndAnalyzeWebContent(targetUrl: string): Promise<Scr
         'Cache-Control': 'no-cache',
       },
       signal: controller.signal,
-      redirect: 'follow',
     })
 
     clearTimeout(timeout)
 
-    const finalUrl = res.url || normalizedUrl
     if (finalUrl !== normalizedUrl) {
       redirectChain.push(finalUrl)
     }
@@ -139,6 +199,8 @@ export async function scrapeAndAnalyzeWebContent(targetUrl: string): Promise<Scr
       formDestinations,
       serverBanner,
       rawSnippet,
+      // Trang trả lỗi thì không coi là đã đọc được nội dung.
+      signals: res.ok ? extractPageSignals(html, finalUrl) : NO_PAGE_SIGNALS,
     }
   } catch (err) {
     clearTimeout(timeout)

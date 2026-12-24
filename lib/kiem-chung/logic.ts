@@ -1,4 +1,4 @@
-import type { QuizRank, Scenario, TimedStep } from './content'
+import type { QuizRank, Scenario } from './content'
 
 export function scoreQuiz(questions: ReadonlyArray<{ answer: number }>, answers: ReadonlyArray<number | null>): number {
   return questions.reduce((total, q, i) => total + (answers[i] === q.answer ? 1 : 0), 0)
@@ -23,12 +23,6 @@ export function getNextTabIndex(key: string, current: number, count: number): nu
   if (key === 'Home') return 0
   if (key === 'End') return count - 1
   return null
-}
-
-/** Index of the step running at `elapsed` seconds; steps.length once all are over. */
-export function getActivePhase(steps: ReadonlyArray<TimedStep>, elapsed: number): number {
-  const index = steps.findIndex((s) => elapsed < s.endsAt)
-  return index === -1 ? steps.length : index
 }
 
 export function addUnique(list: string[], item: string): string[] {
@@ -61,4 +55,63 @@ export function findScenarioErrors(scenario: Scenario): string[] {
     .filter((id) => !seen.has(id))
     .forEach((id) => errors.push(`unreachable node: ${id}`))
   return errors
+}
+
+/* ---------- Hộp thư đáng ngờ ---------- */
+export interface InboxState { index: number; score: number; streak: number; best: number }
+export const START_INBOX: InboxState = { index: 0, score: 0, streak: 0, best: 0 }
+const SWIPE_THRESHOLD_PX = 90
+
+export function judgeMessage(state: InboxState, saysScam: boolean, isScam: boolean): InboxState {
+  const right = saysScam === isScam
+  const streak = right ? state.streak + 1 : 0
+  return { index: state.index + 1, score: state.score + (right ? 1 : 0), streak, best: Math.max(state.best, streak) }
+}
+
+/** Kéo trái = lừa đảo (true), kéo phải = tin được (false), kéo chưa đủ xa = null. */
+export function swipeChoice(dx: number): boolean | null {
+  if (dx <= -SWIPE_THRESHOLD_PX) return true
+  return dx >= SWIPE_THRESHOLD_PX ? false : null
+}
+
+export function splitByFlags(text: string, flags: ReadonlyArray<string>): Array<{ text: string; flagged: boolean }> {
+  if (!flags.length) return [{ text, flagged: false }]
+  const escaped = flags.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  return text
+    .split(new RegExp(`(${escaped.join('|')})`))
+    .filter(Boolean)
+    .map((part) => ({ text: part, flagged: flags.includes(part) }))
+}
+
+/* ---------- Kính lúp ---------- */
+export interface Box { x: number; y: number; width: number; height: number }
+const CALLOUT_MAX_WIDTH = 250
+const CALLOUT_HEIGHT = 110
+const CALLOUT_GAP = 36
+
+export const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+
+/** Vùng lỗi chứa tâm kính; ưu tiên vùng nhỏ nhất khi chồng nhau. */
+export function findClueAt<T extends Box & { id: string }>(zones: ReadonlyArray<T>, point: { x: number; y: number }, slack: number): string | null {
+  const hits = zones.filter(
+    (z) => point.x >= z.x - slack && point.x <= z.x + z.width + slack && point.y >= z.y - slack && point.y <= z.y + z.height + slack
+  )
+  return hits.sort((a, b) => a.width * a.height - b.width * b.height)[0]?.id ?? null
+}
+
+/** Đặt ô chú thích dưới kính (hoặc trên nếu hết chỗ) và tính đường mũi tên nối vào. */
+export function placeCallout(lens: { x: number; y: number }, radius: number, stage: { width: number; height: number }) {
+  const width = Math.min(CALLOUT_MAX_WIDTH, stage.width - 16)
+  const below = lens.y + radius + CALLOUT_GAP + CALLOUT_HEIGHT <= stage.height
+  const x = clamp(lens.x + (lens.x < stage.width / 2 ? 40 : -width - 40), 8, stage.width - width - 8)
+  const y = below ? lens.y + radius + CALLOUT_GAP : lens.y - radius - CALLOUT_GAP - CALLOUT_HEIGHT
+  return {
+    x, y, width, below,
+    line: {
+      x1: lens.x,
+      y1: below ? lens.y + radius : lens.y - radius,
+      x2: clamp(lens.x, x + 20, x + width - 20),
+      y2: below ? y - 4 : y + CALLOUT_HEIGHT - 14,
+    },
+  }
 }

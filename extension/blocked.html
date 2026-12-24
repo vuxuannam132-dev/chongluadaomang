@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>Đã chặn trang nguy hiểm</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #064E3B; color: #fff; font: 16px/1.5 system-ui, sans-serif; text-align: center; }
+    main { max-width: 460px; }
+    .shield { font-size: 72px; }
+    h1 { color: #BEF264; }
+    button { padding: 12px 28px; border: 0; border-radius: 99px; background: #BEF264; color: #064E3B; font-weight: 800; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="shield">🛑</div>
+    <h1>Đã chặn để bảo vệ bạn</h1>
+    <p id="reason">Địa chỉ này nằm trong danh sách nguy hiểm.</p>
+    <button id="back">Quay lại nơi an toàn</button>
+  </main>
+  <script src="blocked.js"></script>
+</body>
+</html>

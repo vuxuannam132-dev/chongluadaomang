@@ -72,7 +72,7 @@ export function Navbar() {
           </Link>
 
           {/* Desktop nav pills — compact on smaller laptops (1024-1280px) */}
-          <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1" aria-label="Điều hướng chính">
+          <nav className="hidden xl:flex items-center gap-1" aria-label="Điều hướng chính">
             {NAV_LINKS.slice(0, 4).map((link) => {
               const Icon = link.icon
               const active = isActive(link.href)
@@ -121,7 +121,7 @@ export function Navbar() {
             {/* CTA Scan button — pill UI & guaranteed in-view */}
             <Link
               href="/#scanner"
-              className="btn-consumer-primary inline-flex items-center gap-1.5 h-8 sm:h-9 px-3.5 sm:px-4 text-xs sm:text-sm font-bold rounded-full whitespace-nowrap shrink-0"
+              className="btn-consumer-primary hidden sm:inline-flex items-center gap-1.5 h-8 sm:h-9 px-3.5 sm:px-4 text-xs sm:text-sm font-bold rounded-full whitespace-nowrap shrink-0"
             >
               <Radio className="h-3.5 w-3.5 shrink-0 text-[#BEF264]" />
               <span>Kiểm tra ngay</span>
@@ -129,7 +129,7 @@ export function Navbar() {
 
             {/* Mobile hamburger */}
             <button
-              className="lg:hidden h-8 w-8 sm:h-9 sm:w-9 rounded-xl flex items-center justify-center transition-colors shrink-0"
+              className="xl:hidden h-8 w-8 sm:h-9 sm:w-9 rounded-xl flex items-center justify-center transition-colors shrink-0"
               style={{ color: 'var(--ux-ink-2)', background: mobileOpen ? 'var(--ux-surface-2)' : 'transparent' }}
               onClick={() => setMobileOpen(!mobileOpen)}
               aria-label={mobileOpen ? 'Đóng menu' : 'Mở menu'}
@@ -143,7 +143,7 @@ export function Navbar() {
         {/* Mobile drawer */}
         {mobileOpen && (
           <div
-            className="lg:hidden px-4 py-3 border-t space-y-1 animate-in fade-in slide-in-from-top-2 duration-200"
+            className="xl:hidden px-4 py-3 border-t space-y-1 animate-in fade-in slide-in-from-top-2 duration-200"
             style={{ background: 'var(--ux-surface)', borderColor: 'var(--ux-line)' }}
           >
             {NAV_LINKS.map((link) => {

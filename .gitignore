@@ -44,3 +44,7 @@ next-env.d.ts
 admin-desktop/node_modules
 admin-desktop/dist
 admin-desktop/desktop-secrets.json
+
+# Danh sach chan sinh tu dong cho may chu DNS
+/worker/blocklist.txt
+/worker/.wrangler

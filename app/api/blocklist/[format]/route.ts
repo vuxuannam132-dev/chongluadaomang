@@ -4,7 +4,7 @@ import prisma from '@/lib/prisma'
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ format: string }> }) {
   const { format } = await params
   try {
-    const threats = await prisma.liveThreatEvent.findMany({ where: { status: 'ACTIVE' }, select: { indicator: true }, orderBy: { detectedAt: 'desc' } })
+    const threats = await prisma.liveThreatEvent.findMany({ where: { status: 'ACTIVE', sourceFeed: { not: 'USER_SCAN' } }, select: { indicator: true }, orderBy: { detectedAt: 'desc' } })
     const domains = threats.map((t) => t.indicator)
     const generatedAt = new Date().toISOString()
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://digitalshield.vn'

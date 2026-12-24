@@ -3,6 +3,7 @@ import { Be_Vietnam_Pro, JetBrains_Mono } from 'next/font/google'
 import './globals.css'
 import { ThemeProvider } from '@/components/theme-provider'
 import { Navbar } from '@/components/navbar'
+import { MobileTabBar } from '@/components/mobile-tab-bar'
 import { Footer } from '@/components/footer'
 
 const beVietnamPro = Be_Vietnam_Pro({
@@ -40,7 +41,8 @@ export const metadata: Metadata = {
 }
 
 export const viewport: Viewport = {
-  themeColor: '#6A57F2',
+  themeColor: '#1F8A65',
+  viewportFit: 'cover',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
@@ -58,6 +60,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Navbar />
           <main className="flex-1">{children}</main>
           <Footer />
+          <MobileTabBar />
         </ThemeProvider>
       </body>
     </html>

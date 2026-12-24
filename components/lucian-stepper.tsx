@@ -77,7 +77,7 @@ export function LucianStepper({ currentStep, steps = DEFAULT_STEPS }: LucianStep
 
               {/* Step label */}
               <span
-                className="text-[11px] font-semibold text-center whitespace-nowrap transition-colors select-none"
+                className="text-[10px] sm:text-[11px] font-semibold text-center leading-tight sm:whitespace-nowrap transition-colors select-none"
                 style={{
                   color: isCur ? '#F4F0E8' : isDone ? '#A5B4FC' : '#6E7681',
                   fontWeight: isCur ? 700 : 500,

@@ -70,7 +70,7 @@ export function SoundToggle() {
       type="button"
       onClick={toggle}
       aria-pressed={!muted}
-      className="kc-focus fixed bottom-4 right-4 z-30 inline-flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-[#064E3B] text-white border-2 border-[#BEF264] text-xs font-bold shadow-lg cursor-pointer"
+      className="kc-focus fixed bottom-24 md:bottom-4 right-4 z-30 inline-flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-[#064E3B] text-white border-2 border-[#BEF264] text-xs font-bold shadow-lg cursor-pointer"
     >
       <Icon className="w-4 h-4 text-[#BEF264]" aria-hidden="true" />
       <span className="sr-only sm:not-sr-only">Âm thanh: {muted ? 'Tắt' : 'Bật'}</span>
