@@ -17,7 +17,8 @@
     "type-check": "tsc --noEmit",
     "verify": "tsx scripts/verify-system.ts",
     "admin:app": "npm --prefix admin-desktop start",
-    "admin:build-win": "npm --prefix admin-desktop run build:win"
+    "admin:build-win": "npm --prefix admin-desktop run build:win",
+    "test": "node --import tsx --test tests/kiem-chung.test.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

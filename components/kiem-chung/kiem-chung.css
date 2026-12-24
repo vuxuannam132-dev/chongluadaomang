@@ -1,0 +1,71 @@
+/* Trang "Kiểm chứng nào!": màu nhấn, hiệu ứng 3D và chuyển động. */
+
+/* 5 màu nhấn (hổ phách, san hô, lam, tím, xanh lơ) + ngọc lục bảo chủ đạo */
+.kc-tone-emerald { --t-bg: #ECFDF5; --t-fg: #064E3B; --t-line: #6EE7B7; --t-solid: #047857; }
+.kc-tone-amber   { --t-bg: #FFFBEB; --t-fg: #78350F; --t-line: #FCD34D; --t-solid: #B45309; }
+.kc-tone-coral   { --t-bg: #FEF2F2; --t-fg: #7F1D1D; --t-line: #FCA5A5; --t-solid: #B91C1C; }
+.kc-tone-blue    { --t-bg: #EFF6FF; --t-fg: #1E3A8A; --t-line: #93C5FD; --t-solid: #1D4ED8; }
+.kc-tone-purple  { --t-bg: #FAF5FF; --t-fg: #581C87; --t-line: #D8B4FE; --t-solid: #6D28D9; }
+.kc-tone-cyan    { --t-bg: #ECFEFF; --t-fg: #164E63; --t-line: #67E8F9; --t-solid: #0E7490; }
+.dark .kc-tone-emerald { --t-bg: #062C22; --t-fg: #D1FAE5; --t-line: #10B981; }
+.dark .kc-tone-amber   { --t-bg: #271C08; --t-fg: #FEF3C7; --t-line: #F59E0B; }
+.dark .kc-tone-coral   { --t-bg: #2A0E12; --t-fg: #FEE2E2; --t-line: #EF4444; }
+.dark .kc-tone-blue    { --t-bg: #0B2038; --t-fg: #E0F2FE; --t-line: #60A5FA; }
+.dark .kc-tone-purple  { --t-bg: #241238; --t-fg: #F3E8FF; --t-line: #C084FC; }
+.dark .kc-tone-cyan    { --t-bg: #082A33; --t-fg: #CFFAFE; --t-line: #22D3EE; }
+
+.kc-tone { background: var(--t-bg); color: var(--t-fg); border-color: var(--t-line); }
+.kc-solid { background: var(--t-solid); color: #FFFFFF; }
+
+.kc-focus:focus-visible { outline: 3px solid #BEF264; outline-offset: 3px; box-shadow: 0 0 0 6px #064E3B; }
+
+/* Xuất hiện khi cuộn */
+.kc-reveal { opacity: 0; transform: translate3d(0, 34px, 0); transition: opacity .7s ease, transform .7s cubic-bezier(.22, 1, .36, 1); }
+.kc-reveal[data-visible='true'] { opacity: 1; transform: none; }
+
+/* ---------------- Vật thể 3D ---------------- */
+.kc-3d { position: relative; transform-style: preserve-3d; }
+.kc-tilt { transform-style: preserve-3d; transform: rotateX(calc(-14deg + var(--rx, 0deg))) rotateY(calc(24deg + var(--ry, 0deg))); transition: transform .18s ease-out; }
+.kc-box { position: absolute; transform-style: preserve-3d; }
+.kc-face { position: absolute; backface-visibility: hidden; }
+.kc-layer { position: absolute; inset: 0; }
+.kc-shackle { transform-style: preserve-3d; transition: transform .45s cubic-bezier(.34, 1.45, .64, 1); transform-origin: 75% 100%; }
+.kc-shackle[data-open='true'] { transform: translateY(-16px) rotateY(38deg); }
+
+@keyframes kcBob { 0%, 100% { transform: translateY(-8px); } 50% { transform: translateY(8px); } }
+.kc-bob { animation: kcBob 5s ease-in-out infinite; transform-style: preserve-3d; }
+@keyframes kcCrawl { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+.kc-crawl { animation: kcCrawl 2.4s ease-in-out infinite; transform-style: preserve-3d; }
+
+/* Dải hashtag chạy ngang */
+@keyframes kcMarquee { to { transform: translateX(-50%); } }
+.kc-marquee { display: flex; width: max-content; animation: kcMarquee 28s linear infinite; }
+.kc-marquee-wrap:hover .kc-marquee { animation-play-state: paused; }
+
+/* Thẻ lật */
+.kc-flip { perspective: 1200px; }
+.kc-flip-inner { display: grid; transform-style: preserve-3d; transition: transform .6s cubic-bezier(.22, 1, .36, 1); }
+.kc-flip[data-flipped='true'] .kc-flip-inner { transform: rotateY(180deg); }
+.kc-flip-face { grid-area: 1 / 1; backface-visibility: hidden; }
+.kc-flip-back { transform: rotateY(180deg); }
+
+/* Tấm giáp xếp lớp */
+.kc-plate { transform: perspective(800px) rotateX(24deg); box-shadow: 0 10px 0 #042f24, 0 18px 24px rgba(0, 0, 0, .25); }
+.kc-plate:hover { transform: perspective(800px) rotateX(10deg) translateY(-3px); }
+.kc-plate[aria-selected='true'] { transform: perspective(800px) rotateX(0deg) translateX(10px); }
+
+@keyframes kcPop { from { opacity: 0; transform: translateY(10px) scale(.96); } to { opacity: 1; transform: none; } }
+.kc-pop { animation: kcPop .35s cubic-bezier(.22, 1, .36, 1) both; }
+@keyframes kcShake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-7px); } 75% { transform: translateX(7px); } }
+.kc-shake { animation: kcShake .28s ease-in-out 2; }
+
+@media (prefers-reduced-motion: reduce) {
+  .kc-reveal { opacity: 1; transform: none; }
+  .kc-dup { display: none; }
+  .kc-marquee { animation: none; flex-wrap: wrap; justify-content: center; width: 100%; }
+}
+
+/* Khối tra cứu dùng lại AdvisoriesClient: chỉnh màu để chữ đạt tương phản 4.5:1 */
+#tra-cuu-nhanh { --brand-emerald: #187353; --brand-coral: #C62828; }
+.dark #tra-cuu-nhanh { --brand-emerald: #166B4E; }
+.dark #tra-cuu-nhanh span.text-\[var\(--brand-emerald\)\] { color: #34D399; }
