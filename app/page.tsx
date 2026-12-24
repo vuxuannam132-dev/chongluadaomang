@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { ArrowRight, Eye, Map, Users } from 'lucide-react'
+import { ArrowRight, Eye, TriangleAlert, Users } from 'lucide-react'
 import { HomeHero } from '@/components/home/home-hero'
 import { HomeStats } from '@/components/home/home-stats'
 
@@ -15,9 +15,9 @@ const DESTINATIONS = [
     action: 'Cài đặt', card: 'bg-[#064E3B] border-[#BEF264] text-white',
   },
   {
-    href: '/threat-map', icon: Map, title: 'Bản đồ tấn công mạng',
-    detail: 'Xem máy chủ độc hại được ghi nhận gần đây trên bản đồ có Hoàng Sa, Trường Sa.',
-    action: 'Mở bản đồ', card: 'sm:col-span-3 bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]',
+    href: '/threat-map', icon: TriangleAlert, title: 'Cảnh báo rủi ro',
+    detail: 'Xem tên miền lừa đảo, cờ bạc và giả mạo được ghi nhận gần đây.',
+    action: 'Xem cảnh báo', card: 'sm:col-span-3 bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]',
   },
 ]
 

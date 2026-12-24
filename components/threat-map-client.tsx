@@ -1,15 +1,13 @@
 'use client'
 
 import { useEffect, useState, useCallback } from 'react'
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts'
-import {
-  RefreshCw, Shield, AlertTriangle, TrendingUp, Globe, ExternalLink,
-  Copy, Check, Zap, Dices, Layers, Landmark, Radio
-} from 'lucide-react'
+import { RefreshCw, Shield, AlertTriangle, TrendingUp, Globe, Eye, Copy, Check, Radio } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { DomainDrawer } from './domain-drawer'
-import { ThreatFlatMap, ThreatMapNode } from './threat-flat-map'
+import { RiskChart } from './risk/risk-chart'
+import { SandboxNotice, isNoticeHidden } from './risk/sandbox-notice'
+import { buildRiskGroups, readableBrand, type DistributionItem, type RiskGroupKey } from '@/lib/risk'
 
 interface KPI {
   today: number
@@ -18,7 +16,11 @@ interface KPI {
   allTime: number
 }
 
-interface ThreatEvent extends ThreatMapNode {
+interface ThreatEvent {
+  id: string
+  indicator: string
+  serverIp?: string | null
+  threatGroup?: RiskGroupKey
   tld: string | null
   targetedBrand: string | null
   sourceFeed: string
@@ -30,16 +32,9 @@ interface ThreatEvent extends ThreatMapNode {
   whoisData: Record<string, unknown>
 }
 
-interface DistributionItem {
-  brand: string
-  count: number
-}
-
 interface ApiResponse {
   threats: ThreatEvent[]
-  mapThreats?: ThreatEvent[]
   kpi: KPI
-  tldDistribution: { tld: string; count: number }[]
   gamblingDistribution: DistributionItem[]
   cloneDistribution: DistributionItem[]
   impersonatedDistribution: DistributionItem[]
@@ -59,9 +54,8 @@ interface ApiResponse {
   }
 }
 
-type GroupFilter = 'ALL' | 'GAMBLING_BRAND' | 'CLONE_PLATFORM' | 'IMPERSONATED_AUTHORITY'
+type GroupFilter = 'ALL' | RiskGroupKey
 
-const TLD_COLORS = ['#DC2626', '#F97316', '#8B5CF6', '#059669', '#0284C7', '#D97706']
 const AUTO_SYNC_SECONDS = 30
 
 function KPICard({
@@ -90,97 +84,13 @@ function KPICard({
   )
 }
 
-function CategoryBarCard({
-  title,
-  subtitle,
-  badgeText,
-  items,
-  totalCount,
-  barColor,
-  borderAccent,
-  icon: Icon,
-  active,
-  onSelect,
-}: {
-  title: string
-  subtitle: string
-  badgeText: string
-  items: DistributionItem[]
-  totalCount: number
-  barColor: string
-  borderAccent: string
-  icon: React.ComponentType<{ className?: string }>
-  active: boolean
-  onSelect: () => void
-}) {
-  const maxVal = items[0]?.count || 1
-  return (
-    <div
-      onClick={onSelect}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') onSelect()
-      }}
-      className={cn(
-        'p-5 rounded-2xl border bg-card shadow-sm space-y-4 transition-all cursor-pointer text-left',
-        active ? `${borderAccent} ring-2 ring-offset-1 ring-red-500/30` : 'border-border hover:border-foreground/30'
-      )}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Icon className="h-4 w-4 shrink-0 text-foreground" />
-            <h4 className="text-sm font-extrabold text-foreground leading-snug">{title}</h4>
-          </div>
-          <p className="text-[11px] text-muted-foreground leading-relaxed">{subtitle}</p>
-        </div>
-        <span
-          className="text-xs font-mono font-black px-2.5 py-1 rounded-lg text-white shrink-0"
-          style={{ backgroundColor: barColor }}
-        >
-          {totalCount} IOC
-        </span>
-      </div>
-
-      <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground border-b border-border pb-1.5 flex items-center justify-between">
-        <span>{badgeText}</span>
-        <span>Số tên miền</span>
-      </div>
-
-      <div className="space-y-2.5">
-        {items.length > 0 ? (
-          items.slice(0, 6).map((item) => (
-            <div key={item.brand} className="space-y-1">
-              <div className="flex items-center justify-between text-xs gap-2">
-                <span className="font-semibold text-foreground truncate">{item.brand}</span>
-                <span className="font-mono font-bold tabular-nums text-foreground shrink-0">{item.count}</span>
-              </div>
-              <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all duration-500"
-                  style={{
-                    width: `${Math.max(10, (item.count / maxVal) * 100)}%`,
-                    backgroundColor: barColor,
-                  }}
-                />
-              </div>
-            </div>
-          ))
-        ) : (
-          <p className="text-xs text-muted-foreground py-4 text-center">Đang thu thập dữ liệu...</p>
-        )}
-      </div>
-    </div>
-  )
-}
-
 export function ThreatMapClient() {
   const [data, setData] = useState<ApiResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const [groupFilter, setGroupFilter] = useState<GroupFilter>('ALL')
   const [selectedThreat, setSelectedThreat] = useState<ThreatEvent | null>(null)
+  const [pending, setPending] = useState<ThreatEvent | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const [countdown, setCountdown] = useState<number>(AUTO_SYNC_SECONDS)
 
@@ -223,12 +133,14 @@ export function ThreatMapClient() {
     }
   }, [groupFilter])
 
-  // 30-Second Real-Time Auto-Polling across ALL Threat Sources (OpenPhish + URLhaus + SOC VN)
+  // Tự làm mới số liệu mỗi 30 giây
   useEffect(() => {
     const timer = setInterval(() => {
+      if (document.hidden) return
       setCountdown((prev) => {
         if (prev <= 1) {
-          void loadThreats(groupFilter, true)
+          // Máy chủ tự đồng bộ nguồn khi dữ liệu cũ; chỉ nút "Quét ngay" mới ép tải lại.
+          void loadThreats(groupFilter)
           return AUTO_SYNC_SECONDS
         }
         return prev - 1
@@ -245,25 +157,20 @@ export function ThreatMapClient() {
     setTimeout(() => setCopied(null), 2000)
   }
 
-  const totalTldCount = (data?.tldDistribution || []).reduce((acc, curr) => acc + curr.count, 0) || 1
+  const openDetail = (threat: ThreatEvent) => (isNoticeHidden() ? setSelectedThreat(threat) : setPending(threat))
 
-  const categoryComparisonData = [
+  const riskGroups = buildRiskGroups(
     {
-      name: 'Cờ bạc vi phạm PL',
-      count: data?.categoryTotals?.gambling || 0,
-      color: '#DC2626',
+      GAMBLING_BRAND: data?.gamblingDistribution ?? [],
+      CLONE_PLATFORM: data?.cloneDistribution ?? [],
+      IMPERSONATED_AUTHORITY: data?.impersonatedDistribution ?? [],
     },
     {
-      name: 'Clone web chính thống',
-      count: data?.categoryTotals?.clone || 0,
-      color: '#7C3AED',
-    },
-    {
-      name: 'Giả mạo cơ quan/NH',
-      count: data?.categoryTotals?.impersonated || 0,
-      color: '#D97706',
-    },
-  ]
+      GAMBLING_BRAND: data?.categoryTotals?.gambling ?? 0,
+      CLONE_PLATFORM: data?.categoryTotals?.clone ?? 0,
+      IMPERSONATED_AUTHORITY: data?.categoryTotals?.impersonated ?? 0,
+    }
+  )
 
   if (loading && !data) {
     return (
@@ -321,179 +228,20 @@ export function ThreatMapClient() {
       {/* KPI Cards */}
       {data?.kpi && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <KPICard label="Lượt quét hôm nay" value={data.kpi.today} icon={TrendingUp} color="#DC2626" />
-          <KPICard label="Quét tuần này" value={data.kpi.thisWeek} icon={Shield} color="#059669" />
+          <KPICard label="Ghi nhận hôm nay" value={data.kpi.today} icon={TrendingUp} color="#DC2626" />
+          <KPICard label="7 ngày qua" value={data.kpi.thisWeek} icon={Shield} color="#059669" />
           <KPICard label="30 ngày qua" value={data.kpi.thisMonth} icon={AlertTriangle} color="#D97706" />
-          <KPICard label="Tổng IOC hệ thống" value={data.kpi.allTime} icon={Globe} color="#7C3AED" />
+          <KPICard label="Tổng đã ghi nhận" value={data.kpi.allTime} icon={Globe} color="#7C3AED" />
         </div>
       )}
 
-      {/* 2D Flat Topographic Real-Time Attack Map (with Hoàng Sa & Trường Sa) */}
-      <ThreatFlatMap
-        threats={data?.mapThreats || data?.threats || []}
-        onSelectThreat={(node) => {
-          const found = (data?.threats || []).find((t) => t.id === node.id) || (node as ThreatEvent)
-          setSelectedThreat(found)
-        }}
-      />
-
-      {/* REBUILT 3-GROUP THREAT CLASSIFICATION CHARTS SYSTEM */}
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h3 className="text-base sm:text-lg font-extrabold text-foreground">
-              Hệ Thống Biểu Đồ Phân Loại Chính Xác Mối Đe Dọa (3 Nhóm Độc Lập)
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              Tách biệt rõ ràng các tổ chức cờ bạc vi phạm pháp luật, các trang clone giao diện nền tảng lớn và hành vi mạo danh cơ quan/ngân hàng chính thống
-            </p>
-          </div>
-          {groupFilter !== 'ALL' && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setGroupFilter('ALL')}
-              className="h-8 text-xs font-semibold self-start sm:self-auto"
-            >
-              Xem tất cả 3 nhóm
-            </Button>
-          )}
-        </div>
-
-        {/* 3 Specialized Breakdown Cards */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <CategoryBarCard
-            title="Thương Hiệu Cờ Bạc Vi Phạm Pháp Luật"
-            subtitle="Nhà cái, cổng game bài, tài xỉu, chẵn lẻ tổ chức đánh bạc trái phép (Điều 321, 322 BLHS) — KHÔNG phải thương hiệu bị giả mạo"
-            badgeText="Hãng cờ bạc / Nhà cái lậu"
-            items={data?.gamblingDistribution || []}
-            totalCount={data?.categoryTotals?.gambling || 0}
-            barColor="#DC2626"
-            borderAccent="border-red-500"
-            icon={Dices}
-            active={groupFilter === 'GAMBLING_BRAND'}
-            onSelect={() => setGroupFilter(groupFilter === 'GAMBLING_BRAND' ? 'ALL' : 'GAMBLING_BRAND')}
-          />
-
-          <CategoryBarCard
-            title="Clone Web Chính Thống"
-            subtitle="Tên miền chứa từ khóa 'clone' hoặc sao chép giao diện 100+ nền tảng công nghệ lớn (Netflix, Spotify, Facebook, Zalo, TikTok...)"
-            badgeText="Nền tảng bị Clone giao diện"
-            items={data?.cloneDistribution || []}
-            totalCount={data?.categoryTotals?.clone || 0}
-            barColor="#7C3AED"
-            borderAccent="border-purple-500"
-            icon={Layers}
-            active={groupFilter === 'CLONE_PLATFORM'}
-            onSelect={() => setGroupFilter(groupFilter === 'CLONE_PLATFORM' ? 'ALL' : 'CLONE_PLATFORM')}
-          />
-
-          <CategoryBarCard
-            title="Thương Hiệu & Cơ Quan Bị Giả Mạo"
-            subtitle="Mạo danh Bộ Công An, Chính Phủ, VNeID, Điện lực EVN, MoMo, MBBank, Vietcombank và 100+ tổ chức hợp pháp"
-            badgeText="Tổ chức hợp pháp bị mạo danh"
-            items={data?.impersonatedDistribution || []}
-            totalCount={data?.categoryTotals?.impersonated || 0}
-            barColor="#D97706"
-            borderAccent="border-amber-500"
-            icon={Landmark}
-            active={groupFilter === 'IMPERSONATED_AUTHORITY'}
-            onSelect={() =>
-              setGroupFilter(groupFilter === 'IMPERSONATED_AUTHORITY' ? 'ALL' : 'IMPERSONATED_AUTHORITY')
-            }
-          />
-        </div>
-      </div>
-
-      {/* TLD Abuse & 3-Group Overview Bar Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="card-consumer-hover p-5 rounded-xl border border-border bg-card shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-foreground">Phân Bố Tên Miền Độc Hại Theo Đuôi TLD</h3>
-            <span className="text-xs font-semibold text-muted-foreground">Top TLD Abuse</span>
-          </div>
-          <ResponsiveContainer width="100%" height={175}>
-            <BarChart data={data?.tldDistribution || []} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
-              <XAxis dataKey="tld" tick={{ fontSize: 11, fontFamily: 'monospace', fill: '#64748B' }} />
-              <YAxis tick={{ fontSize: 11, fill: '#64748B' }} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: 'var(--card)',
-                  border: '1px solid var(--border)',
-                  borderRadius: '8px',
-                  fontSize: '12px',
-                  color: 'var(--foreground)',
-                }}
-              />
-              <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                {(data?.tldDistribution || []).map((_, i) => (
-                  <Cell key={i} fill={TLD_COLORS[i % TLD_COLORS.length]} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-
-          <div className="pt-2 border-t border-border grid grid-cols-2 gap-2">
-            {(data?.tldDistribution || []).slice(0, 4).map((item, idx) => {
-              const pct = ((item.count / totalTldCount) * 100).toFixed(1)
-              return (
-                <div key={item.tld} className="flex items-center justify-between text-xs p-2 rounded-lg bg-muted/40 border border-border">
-                  <code className="font-mono font-bold text-foreground">
-                    {idx + 1}. {item.tld}
-                  </code>
-                  <span className="font-mono font-bold text-red-600 dark:text-red-400">{pct}%</span>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-
-        <div className="card-consumer-hover p-5 rounded-xl border border-border bg-card shadow-sm space-y-3 flex flex-col justify-between">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-foreground">Tương Quan Tỷ Trọng 3 Nhóm Vi Phạm Thời Gian Thực</h3>
-              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">30s LIVE FEED</span>
-            </div>
-            <ResponsiveContainer width="100%" height={185}>
-              <BarChart data={categoryComparisonData} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
-                <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748B' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748B' }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'var(--card)',
-                    border: '1px solid var(--border)',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    color: 'var(--foreground)',
-                  }}
-                />
-                <Bar dataKey="count" radius={[6, 6, 0, 0]}>
-                  {categoryComparisonData.map((entry, idx) => (
-                    <Cell key={idx} fill={entry.color} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-
-          <div className="p-3.5 rounded-lg border border-border bg-muted/30 text-xs text-muted-foreground space-y-1">
-            <p className="font-bold text-foreground flex items-center gap-1.5">
-              <Zap className="h-3.5 w-3.5 text-[#DC2626]" />
-              Nhận định SOC Digital Shield — Lá Chắn Số Hóa:
-            </p>
-            <p className="leading-relaxed">
-              Nguồn cấp OpenPhish ghi nhận lượng lớn trang <strong>Clone Web</strong> triển khai nhanh trên hạ tầng đám mây miễn phí, trong khi các cụm máy chủ <strong>Cờ bạc vi phạm pháp luật</strong> tập trung cao tại khu vực biên giới Đông Nam Á.
-            </p>
-          </div>
-        </div>
-      </div>
+      <RiskChart groups={riskGroups} active={groupFilter} onSelect={setGroupFilter} />
 
       {/* Live IOC Table */}
       <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
         <div className="p-4 border-b border-border flex items-center justify-between flex-wrap gap-2 bg-muted/20">
           <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="text-sm font-bold text-foreground">Danh Sách Mối Đe Dọa IOC Mới Nhất (OpenPhish · URLhaus · SOC)</h3>
+            <h3 className="text-sm font-bold text-foreground">Tên miền đe dọa mới nhất</h3>
             <div className="flex items-center gap-1 flex-wrap">
               {[
                 { key: 'ALL' as const, label: 'Tất cả' },
@@ -538,12 +286,12 @@ export function ThreatMapClient() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="max-h-[26rem] overflow-auto overscroll-contain" tabIndex={0} role="region" aria-label="Danh sách tên miền đe dọa">
           <table className="w-full text-xs">
-            <thead className="border-b border-border bg-muted/40">
+            <thead className="sticky top-0 z-10 border-b border-border bg-muted">
               <tr>
-                {['Tên miền / IOC', 'Phân loại vi phạm', 'Đối tượng / Hãng', 'IP Máy chủ', 'Nguồn cấp', 'Thao tác'].map((h) => (
-                  <th key={h} className="px-4 py-2.5 text-left font-semibold text-muted-foreground uppercase tracking-wider whitespace-nowrap text-[11px]">
+                {['Tên miền', 'Phân loại', 'Đối tượng', 'IP máy chủ', 'Nguồn', 'Thao tác'].map((h, i) => (
+                  <th key={h} className={cn('px-4 py-2.5 text-left font-semibold text-muted-foreground uppercase tracking-wider whitespace-nowrap text-[11px]', i > 0 && i < 5 && 'hidden md:table-cell')}>
                     {h}
                   </th>
                 ))}
@@ -563,7 +311,7 @@ export function ThreatMapClient() {
                         </code>
                       </div>
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="hidden md:table-cell px-4 py-3 whitespace-nowrap">
                       <span
                         className={cn(
                           'inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border',
@@ -581,13 +329,13 @@ export function ThreatMapClient() {
                           : 'Giả mạo cơ quan / NH'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs font-semibold text-foreground whitespace-nowrap">
-                      {threat.targetedBrand || '—'}
+                    <td className="hidden md:table-cell px-4 py-3 text-xs font-semibold text-foreground whitespace-nowrap">
+                      {threat.targetedBrand ? readableBrand(threat.targetedBrand).label : '—'}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px] text-muted-foreground">
+                    <td className="hidden md:table-cell px-4 py-3 whitespace-nowrap font-mono text-[11px] text-muted-foreground">
                       {threat.serverIp || '—'}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="hidden md:table-cell px-4 py-3 whitespace-nowrap">
                       <span
                         className={cn(
                           'font-mono text-[10px] px-2 py-0.5 rounded border font-bold',
@@ -606,10 +354,10 @@ export function ThreatMapClient() {
                         variant="outline"
                         size="sm"
                         className="h-7 px-2.5 text-xs text-primary hover:text-primary hover:bg-primary/10 rounded-lg border-primary/20"
-                        onClick={() => setSelectedThreat(threat)}
+                        onClick={() => openDetail(threat)}
                       >
-                        <ExternalLink className="h-3 w-3 mr-1" strokeWidth={2} />
-                        Trinh sát
+                        <Eye className="h-3 w-3 mr-1" strokeWidth={2} />
+                        Xem chi tiết
                       </Button>
                     </td>
                   </tr>
@@ -626,6 +374,16 @@ export function ThreatMapClient() {
           </table>
         </div>
       </div>
+
+      {pending && (
+        <SandboxNotice
+          onClose={() => setPending(null)}
+          onAccept={() => {
+            setSelectedThreat(pending)
+            setPending(null)
+          }}
+        />
+      )}
 
       {/* Domain Forensics Drawer */}
       {selectedThreat && (

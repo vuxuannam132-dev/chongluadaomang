@@ -2,7 +2,9 @@
 // Real-time server-side Web Content & Source Code Scraper for Forensic Deep-Scan
 
 import { NO_PAGE_SIGNALS, type PageSignals } from './domain-analyzer'
-import { detectSSRF } from './waf'
+import { safeFetch } from './safe-fetch'
+import type { SiteEvidence } from './ai-site'
+import { codeStrings, findClientRedirect, isScriptShell, outboundHosts, ownScripts, unescapeUnicode, visibleText } from './site-content'
 
 export interface ScrapedWebContent {
   success: boolean
@@ -22,6 +24,8 @@ export interface ScrapedWebContent {
   serverBanner?: string
   rawSnippet: string
   signals?: PageSignals
+  /** Dữ liệu cho AI đọc; không gửi về trình duyệt. */
+  evidence?: SiteEvidence
   error?: string
 }
 
@@ -42,9 +46,23 @@ const PHISHING_TERMS = [
   'nhận quà tri ân khách hàng', 'bấm vào đây để nhận tiền', 'khoản vay ưu đãi giải ngân ngay'
 ]
 
-const BETTING_ACTIONS = ['nạp tiền', 'rút tiền', 'đặt cược', 'hoàn trả', 'đăng ký ngay', 'khuyến mãi nạp', 'tỷ lệ cược']
+/** Chỉ các cụm đặc trưng mới dùng để soi mã JavaScript ("slot", "no hu" quá dễ trùng tên biến). */
+const CODE_GAMBLING_TERMS = [
+  'nổ hũ', 'tài xỉu', 'xóc đĩa', 'nhà cái', 'đặt cược', 'tiền cược', 'game bài', 'bắn cá', 'casino', 'baccarat',
+  'đá gà', 'lô đề', 'thể thao ảo', 'kèo nhà cái', 'đổi thưởng',
+  // Nhiều nhà cái dùng bộ mã dựng sẵn tiếng Anh/Trung, chữ Việt tải sau.
+  'betting record', 'placed a bet', 'bet amount', 'place bet', 'game bets', 'restricted from betting', 'custom chips',
+  'your chips', 'betrecord', 'lotteryrecord', 'draw history', 'roulette', 'jackpot', 'sabong', 'live casino', 'sic bo',
+  '下注', '投注', '彩票',
+]
+const CODE_BETTING_ACTIONS = [
+  'nạp tiền', 'rút tiền', 'nạp đầu', 'đặt cược', 'deposit', 'withdraw', 'recharge', 'insufficient balance', '充值', '提现',
+]
+const BETTING_ACTIONS = ['nạp tiền', 'rút tiền', 'đặt cược', 'hoàn trả', 'đăng ký ngay', 'khuyến mãi nạp', 'tỷ lệ cược', 'nạp đầu', 'hoàn trả cược', 'đăng nhập để chơi', 'khuyến mãi']
 const WARNING_TERMS = ['cảnh báo', 'phòng tránh', 'phòng chống', 'lừa đảo', 'triệt phá', 'công an', 'vi phạm pháp luật', 'cảnh giác']
 const MAX_HTML_CHARS = 600_000
+const MAX_SCRIPT_CHARS = 1_000_000
+const SCRAPE_TIMEOUT_MS = 8000
 
 const stripMarkup = (html: string) =>
   html
@@ -68,10 +86,14 @@ function findExternalFormHost(html: string, pageUrl: string): string | null {
 }
 
 /** Rút ra hành vi của trang từ mã HTML (không kết luận, chỉ đếm bằng chứng). */
-export function extractPageSignals(html: string, pageUrl: string): PageSignals {
+export function extractPageSignals(html: string, pageUrl: string, scriptCode = ''): PageSignals {
   const source = html.slice(0, MAX_HTML_CHARS)
   const text = `${source.match(/<meta[^>]*content=["']([^"']*)["']/i)?.[1] ?? ''} ${stripMarkup(source)}`.toLowerCase()
-  const count = (terms: string[]) => terms.filter((t) => text.includes(t)).length
+  const count = (terms: string[], haystack = text) => terms.filter((t) => haystack.includes(t)).length
+  const inline = [...source.matchAll(/<script\b(?![^>]*src=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join('\n')
+  // Soi toàn bộ mã, không chỉ phần chuỗi đã rút gọn.
+  const code = unescapeUnicode(`${inline}\n${scriptCode}`).toLowerCase()
+  const title = (source.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? '').toLowerCase()
   return {
     fetched: true,
     gamblingTerms: count(GAMBLING_TERMS),
@@ -82,32 +104,22 @@ export function extractPageSignals(html: string, pageUrl: string): PageSignals {
     otpField: /<input[^>]+(name|id|placeholder|autocomplete)=["'][^"']*(otp|one-time-code)/i.test(source),
     externalFormHost: findExternalFormHost(source, pageUrl),
     apkLink: /href=["'][^"']+\.apk(\?[^"']*)?["']/i.test(source),
+    jsShell: isScriptShell(source),
+    codeGamblingTerms: count(CODE_GAMBLING_TERMS, code),
+    codeBettingActions: count(CODE_BETTING_ACTIONS, code),
+    titleGambling: count(CODE_GAMBLING_TERMS, title) > 0 && count(WARNING_TERMS, title) === 0,
+    outboundHosts: outboundHosts(source, pageUrl),
   }
-}
-
-const MAX_REDIRECTS = 5
-
-/** Theo chuyển hướng từng bước để trang lạ không dẫn máy chủ vào địa chỉ nội bộ. */
-async function fetchFollowingSafeRedirects(startUrl: string, init: RequestInit) {
-  let url = startUrl
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    if (detectSSRF(url)) throw new Error('Địa chỉ chuyển hướng nằm trong dải IP cấm')
-    const res = await fetch(url, { ...init, redirect: 'manual' })
-    const location = res.headers.get('location')
-    if (res.status < 300 || res.status >= 400 || !location) return { res, finalUrl: url }
-    url = new URL(location, url).toString()
-  }
-  throw new Error('Trang chuyển hướng quá nhiều lần')
 }
 
 export async function scrapeAndAnalyzeWebContent(targetUrl: string): Promise<ScrapedWebContent> {
   const normalizedUrl = targetUrl.startsWith('http') ? targetUrl : `https://${targetUrl}`
   const redirectChain: string[] = [normalizedUrl]
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 3500)
+  const timeout = setTimeout(() => controller.abort(), SCRAPE_TIMEOUT_MS)
 
   try {
-    const { res, finalUrl } = await fetchFollowingSafeRedirects(normalizedUrl, {
+    const request = {
       method: 'GET',
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -116,15 +128,28 @@ export async function scrapeAndAnalyzeWebContent(targetUrl: string): Promise<Scr
         'Cache-Control': 'no-cache',
       },
       signal: controller.signal,
-    })
+    }
+    let { res, finalUrl } = await safeFetch(normalizedUrl, request)
+    let html = (await res.text()).slice(0, MAX_HTML_CHARS)
 
+    // Đi theo chuyển hướng viết trong trang (meta refresh, location=) thêm một bước.
+    const clientTarget = findClientRedirect(html, finalUrl)
+    if (clientTarget) {
+      redirectChain.push(finalUrl)
+      ;({ res, finalUrl } = await safeFetch(clientTarget, request))
+      html = (await res.text()).slice(0, MAX_HTML_CHARS)
+    }
+
+    const scripts = await Promise.allSettled(
+      ownScripts(html, finalUrl).map(async (src) => (await (await safeFetch(src, request)).res.text()).slice(0, MAX_SCRIPT_CHARS))
+    )
+    const scriptCode = scripts.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : [])).join('\n')
     clearTimeout(timeout)
 
     if (finalUrl !== normalizedUrl) {
       redirectChain.push(finalUrl)
     }
 
-    const html = await res.text()
     const serverBanner = res.headers.get('server') || undefined
 
     // 1. Extract Title
@@ -200,7 +225,16 @@ export async function scrapeAndAnalyzeWebContent(targetUrl: string): Promise<Scr
       serverBanner,
       rawSnippet,
       // Trang trả lỗi thì không coi là đã đọc được nội dung.
-      signals: res.ok ? extractPageSignals(html, finalUrl) : NO_PAGE_SIGNALS,
+      signals: res.ok ? extractPageSignals(html, finalUrl, scriptCode) : NO_PAGE_SIGNALS,
+      evidence: {
+        url: finalUrl,
+        title,
+        description: metaDescription,
+        text: visibleText(html),
+        code: codeStrings(`${html}\n${scriptCode}`, CODE_GAMBLING_TERMS),
+        outbound: outboundHosts(html, finalUrl),
+        inputs: [...html.matchAll(/<input[^>]+(?:placeholder|name)=["']([^"']+)["']/gi)].map((m) => m[1]).slice(0, 15),
+      },
     }
   } catch (err) {
     clearTimeout(timeout)

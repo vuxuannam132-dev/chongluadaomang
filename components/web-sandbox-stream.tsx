@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Shield, ExternalLink, RefreshCw, Lock, AlertTriangle, Eye, ShieldAlert } from 'lucide-react'
+import { Shield, RefreshCw, Lock, AlertTriangle, Eye, ShieldAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -80,7 +80,7 @@ export function WebSandboxStream({ url, screenshotUrl, isDangerous }: WebSandbox
         <div className="flex items-center gap-2 text-red-800 dark:text-red-300">
           <ShieldAlert className="h-4 w-4 shrink-0 text-red-600" />
           <span className="text-[11px] sm:text-xs">
-            <strong>Môi trường cách ly chủ động:</strong> Toàn bộ cookies, quyền ghi file và mã độc bị vô hiệu hóa an toàn.
+            <strong>Bản xem tĩnh cách ly:</strong> mã của trang không được chạy. Trang dựng bằng JavaScript có thể hiện trắng.
           </span>
         </div>
       </div>
@@ -92,7 +92,8 @@ export function WebSandboxStream({ url, screenshotUrl, isDangerous }: WebSandbox
             <iframe
               key={key}
               src={`/api/sandbox/proxy?url=${encodeURIComponent(targetUrl)}`}
-              sandbox="allow-scripts allow-same-origin"
+              sandbox=""
+              referrerPolicy="no-referrer"
               title="Khung cách ly duyệt web an toàn"
               className="w-full h-full border-none bg-white opacity-95"
               onError={() => setMode('screenshot')}
@@ -128,15 +129,7 @@ export function WebSandboxStream({ url, screenshotUrl, isDangerous }: WebSandbox
       {/* Sandbox Footer */}
       <div className="p-3 bg-muted/40 border-t border-border flex items-center justify-between text-xs text-muted-foreground px-4">
         <span className="font-mono text-[11px]">CỔNG CÁCH LY: CHROMIUM-SANDBOX-ISOLATION-01</span>
-        <a
-          href={targetUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline inline-flex items-center gap-1"
-        >
-          <span>Mở ngoài Sandbox (Cảnh báo nguy hiểm)</span>
-          <ExternalLink className="h-3 w-3" />
-        </a>
+        <span className="text-[11px]">Bản xem tĩnh: mã, biểu mẫu và liên kết đã bị tắt.</span>
       </div>
     </div>
   )

@@ -13,6 +13,7 @@ const KEY_STEP = 20
 const LENS_RADIUS = { small: 68, large: 108 }
 const SMALL_STAGE = 520
 const HIT_SLACK = 6
+const TAP_SLOP = 10
 
 interface Zones { width: number; height: number; clues: Array<Box & { id: SiteClue['id'] }> }
 
@@ -31,6 +32,8 @@ export function SpotTheFake() {
   const [zones, setZones] = useState<Zones>({ width: 0, height: 0, clues: [] })
   const [lens, setLens] = useState({ x: 70, y: 150 })
   const [found, setFound] = useState<string[]>([])
+  const [openId, setOpenId] = useState<string | null>(null)
+  const pressed = useRef<{ x: number; y: number } | null>(null)
   const total = FAKE_SITE_CLUES.length
 
   useLayoutEffect(() => {
@@ -43,13 +46,20 @@ export function SpotTheFake() {
 
   const radius = zones.width < SMALL_STAGE ? LENS_RADIUS.small : LENS_RADIUS.large
   const activeId = findClueAt(zones.clues, lens, HIT_SLACK)
-  const active = FAKE_SITE_CLUES.find((c) => c.id === activeId)
+  const active = activeId === openId ? FAKE_SITE_CLUES.find((c) => c.id === activeId) : undefined
   const callout = active ? placeCallout(lens, radius, zones) : null
 
   const moveTo = (x: number, y: number) => {
     const point = { x: clamp(x, 0, zones.width), y: clamp(y, 0, zones.height) }
     setLens(point)
+    if (openId && findClueAt(zones.clues, point, HIT_SLACK) !== openId) setOpenId(null)
+    return point
+  }
+
+  /** Bấm vào chỗ đang soi: mở bảng giải thích và ghi nhận đã tìm ra. */
+  const inspect = (point: { x: number; y: number }) => {
     const id = findClueAt(zones.clues, point, HIT_SLACK)
+    setOpenId(id)
     if (!id || found.includes(id)) return
     const next = addUnique(found, id)
     setFound(next)
@@ -60,13 +70,25 @@ export function SpotTheFake() {
     // Chuột: rê là soi. Cảm ứng: chạm hoặc kéo kính.
     if (e.pointerType !== 'mouse' && e.type === 'pointermove' && !e.currentTarget.hasPointerCapture(e.pointerId)) return
     const base = stageRef.current!.getBoundingClientRect()
-    moveTo(e.clientX - base.left, e.clientY - base.top)
+    const point = moveTo(e.clientX - base.left, e.clientY - base.top)
+    if (e.type === 'pointerdown') pressed.current = { x: e.clientX, y: e.clientY }
+    return point
+  }
+
+  // Kéo kính thì không tính là bấm.
+  const release = (e: React.PointerEvent) => {
+    const start = pressed.current
+    pressed.current = null
+    if (!start || Math.hypot(e.clientX - start.x, e.clientY - start.y) > TAP_SLOP) return
+    const base = stageRef.current!.getBoundingClientRect()
+    inspect({ x: e.clientX - base.left, y: e.clientY - base.top })
   }
 
   const jumpTo = (id: string) => {
     const zone = zones.clues.find((z) => z.id === id)
     if (!zone) return
-    moveTo(zone.x + zone.width / 2, zone.y + zone.height / 2)
+    setLens({ x: zone.x + zone.width / 2, y: zone.y + zone.height / 2 })
+    setOpenId(found.includes(id) ? id : null)
     stageRef.current?.focus({ preventScroll: true })
   }
 
@@ -76,6 +98,11 @@ export function SpotTheFake() {
   }
 
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      inspect(lens)
+      return
+    }
     const delta: Record<string, [number, number]> = {
       ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP],
     }
@@ -89,7 +116,7 @@ export function SpotTheFake() {
     <section className="bg-section-emerald px-4 sm:px-6 py-16 sm:py-24 border-t border-white/20">
       <div className="max-w-6xl mx-auto space-y-10">
         <SectionHeading icon={Eye} tag="Thí nghiệm thật giả" title="Kính lúp" highlight="soi 5 lỗi" onEmerald>
-          Trang dưới đây trông y như thật. Rê chuột hoặc kéo kính lúp đi khắp trang để lật tẩy những chỗ gài bẫy.
+          Trang dưới đây trông y như thật. Rê chuột hoặc kéo kính lúp đi khắp trang, thấy chỗ đáng ngờ thì bấm vào để xem giải thích.
         </SectionHeading>
 
         <Reveal className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start">
@@ -99,10 +126,11 @@ export function SpotTheFake() {
               ref={stageRef}
               tabIndex={0}
               role="application"
-              aria-label="Kính lúp soi trang giả. Dùng phím mũi tên để di chuyển kính."
+              aria-label="Kính lúp soi trang giả. Dùng phím mũi tên để di chuyển kính, Enter để xem giải thích."
               onKeyDown={onKey}
               onPointerMove={follow}
               onPointerDown={follow}
+              onPointerUp={release}
               className="kc-focus relative rounded-3xl border-4 border-[#064E3B] shadow-2xl lg:cursor-none"
             >
               <div data-base className="overflow-hidden rounded-[1.25rem]" aria-hidden="true">
@@ -160,7 +188,7 @@ export function SpotTheFake() {
                   <button type="button" onClick={hint} disabled={found.length === total} className="kc-focus inline-flex items-center gap-1 rounded-full bg-[#BEF264] px-3 py-1.5 text-xs font-black text-[#064E3B] cursor-pointer disabled:opacity-60">
                     <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" /> Gợi ý
                   </button>
-                  <button type="button" onClick={() => setFound([])} aria-label="Chơi lại" className="kc-focus rounded-full border border-white/50 p-1.5 cursor-pointer"><RotateCcw className="w-4 h-4" /></button>
+                  <button type="button" onClick={() => { setFound([]); setOpenId(null) }} aria-label="Chơi lại" className="kc-focus rounded-full border border-white/50 p-1.5 cursor-pointer"><RotateCcw className="w-4 h-4" /></button>
                 </div>
               </div>
               <ul className="space-y-2">

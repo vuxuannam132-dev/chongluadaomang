@@ -4,14 +4,14 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useState, useEffect, useRef } from 'react'
 import {
-  Home, Map, ShieldQuestion, Users, Bug,
+  Home, TriangleAlert, ShieldQuestion, Users, Bug,
   Menu, X, Shield, Radio, ChevronLeft, ChevronRight,
 } from 'lucide-react'
 import { ThemeToggle } from './theme-toggle'
 
 const NAV_LINKS = [
   { href: '/', label: 'Trang chủ', icon: Home },
-  { href: '/threat-map', label: 'Bản đồ Tấn Công Mạng', icon: Map },
+  { href: '/threat-map', label: 'Cảnh báo rủi ro', icon: TriangleAlert },
   { href: '/advisories', label: 'Kiểm chứng nào!', icon: ShieldQuestion },
   { href: '/family-shield', label: 'Lá chắn gia đình', icon: Users },
   { href: '/#scanner', label: 'Quét Tệp & Virus', icon: Bug, badge: 'Mới' },

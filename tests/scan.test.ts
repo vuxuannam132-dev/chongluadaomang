@@ -1,9 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dissectDomain, mergeVerdict, NO_PAGE_SIGNALS, type PageSignals } from '../lib/domain-analyzer'
+import { dissectDomain, NO_PAGE_SIGNALS, type PageSignals } from '../lib/domain-analyzer'
 import { extractPageSignals } from '../lib/web-scraper'
 import { findRdapBase } from '../lib/domain-age'
-import { applyAiOpinion, buildUrlResult } from '../lib/scan-url'
+import { buildUrlResult } from '../lib/scan-url'
+import { verifyFindings } from '../lib/ai-site'
+import { findListing } from '../lib/reputation'
+import { codeStrings, findClientRedirect, isScriptShell } from '../lib/site-content'
 
 const page = (over: Partial<PageSignals> = {}): PageSignals => ({ ...NO_PAGE_SIGNALS, fetched: true, ...over })
 
@@ -68,49 +71,88 @@ test('unreachable page without other evidence is suspicious, not dangerous', () 
   assert.equal(r.verdict, 'SUSPICIOUS')
 })
 
-test('AI alone cannot make a clean site dangerous', () => {
-  const clean = dissectDomain('https://my-blog.com', { page: page() })
-  assert.equal(mergeVerdict(clean, 'DANGEROUS'), 'SUSPICIOUS')
-  assert.equal(mergeVerdict(clean, 'SAFE'), 'SAFE')
-  const warned = dissectDomain('https://my-blog.com', { page: page({ warningHits: 5 }) })
-  assert.equal(mergeVerdict(warned, 'DANGEROUS'), 'SAFE')
-})
-
-test('AI confirms a medium signal', () => {
-  const r = dissectDomain('https://shopee-fanclub.com', { page: page() })
-  assert.equal(mergeVerdict(r, 'DANGEROUS'), 'DANGEROUS')
-  assert.equal(mergeVerdict(r, 'SAFE'), 'SUSPICIOUS')
-})
-
-const aiOpinion = (verdict: 'SAFE' | 'DANGEROUS') => ({
-  verdict, riskScore: verdict === 'SAFE' ? 5 : 99,
-  simpleSummary: { headline: 'AI', twoLineSummary: 'AI', actionItems: [] },
-  technicalDetails: { inputType: 'URL' as const, redirectChain: [], whoisData: {}, domainAge: 999 },
-  contextMismatch: { detected: false, newsEvidence: [] },
-  scamCategory: 'PHISHING' as const,
-})
-
-test('result keeps measured facts and caps risk to the verdict', () => {
-  const d = dissectDomain('https://my-blog.com', { page: page() })
-  const base = buildUrlResult(d, { redirectChain: [], whoisData: {}, domainAge: 40 })
-  assert.ok(base.riskScore <= 25)
-  const merged = applyAiOpinion(base, d, aiOpinion('DANGEROUS'))
-  assert.equal(merged.verdict, 'SUSPICIOUS')
-  assert.ok(merged.riskScore >= 35 && merged.riskScore <= 74)
-  assert.equal(merged.technicalDetails.domainAge, 40)
-  assert.notEqual(merged.simpleSummary.headline, 'AI')
-})
-
-test('AI cannot clear hard evidence', () => {
-  const d = dissectDomain('https://clzl.app')
-  const merged = applyAiOpinion(buildUrlResult(d, { redirectChain: [], whoisData: {} }), d, aiOpinion('SAFE'))
-  assert.equal(merged.verdict, 'DANGEROUS')
-  assert.equal(merged.scamCategory, 'GAMBLING_FRAUD')
-  assert.ok(merged.riskScore >= 75)
-})
-
 test('RDAP registry is picked from the IANA list', () => {
   const list = { services: [[['com'], ['https://rdap.example/com']]] as Array<[string[], string[]]> }
   assert.equal(findRdapBase(list, 'abc.com'), 'https://rdap.example/com/')
   assert.equal(findRdapBase(list, 'abc.vn'), null)
+})
+
+const trust = (url: string, context = {}) => dissectDomain(url, context).computedScore
+
+test('a domain on a block list is close to zero', () => {
+  const lists = [{ name: 'hostsVN', category: 'gambling' as const, domains: new Set(['abc-play.com']) }]
+  const listing = findListing(lists, 'm.abc-play.com')
+  assert.ok(listing)
+  assert.equal(findListing(lists, 'abc.com'), null)
+  const r = dissectDomain('https://m.abc-play.com', { listing, page: page() })
+  assert.equal(r.verdict, 'DANGEROUS')
+  assert.ok(r.computedScore <= 5)
+  assert.equal(r.isGambling, true)
+})
+
+test('betting interface hidden in JavaScript is caught', () => {
+  const html = '<title>Trang chủ</title><div id="root"></div><script src="/app.js"></script>'
+  const code = 'const a=["N\\u1ed5 h\\u0169","tài xỉu","đặt cược","nạp tiền","rút tiền"]'
+  const signals = extractPageSignals(html, 'https://xyz.com/', code)
+  assert.equal(signals.jsShell, true)
+  const r = dissectDomain('https://xyz.com/', { page: signals })
+  assert.equal(r.verdict, 'DANGEROUS')
+  assert.ok(r.computedScore <= 20)
+})
+
+test('an unreadable or script-only new page never scores above 40', () => {
+  assert.ok(trust('https://some-random-shop.com', { page: NO_PAGE_SIGNALS }) <= 40)
+  assert.ok(trust('https://some-random-shop.com', { page: page({ jsShell: true }) }) <= 40)
+  assert.equal(dissectDomain('https://old-app.com', { page: page({ jsShell: true }), domainAgeDays: 4000 }).verdict, 'SAFE')
+})
+
+test('young lucky-number domain with a betting hint is heavily penalised', () => {
+  const r = dissectDomain('https://yylive168.com', { domainAgeDays: 31, page: page({ gamblingTerms: 1, bettingActions: 1 }) })
+  assert.notEqual(r.verdict, 'SAFE')
+  assert.ok(r.computedScore <= 40, String(r.computedScore))
+})
+
+test('a clean but unproven site is capped, an established one is not', () => {
+  assert.equal(trust('https://my-blog.com', { page: page() }), 85)
+  assert.equal(trust('https://my-blog.com', { page: page(), domainAgeDays: 3000 }), 100)
+})
+
+const evidence = { url: 'https://a.com', title: '', description: '', code: '', outbound: [], inputs: [], text: 'Đăng ký   ngay, nạp lần đầu tặng 100%' }
+
+test('AI findings need a quote that really exists on the page', () => {
+  const report = {
+    pageType: 'GAMBLING_OPERATOR' as const,
+    findings: [
+      { kind: 'GAMBLING' as const, quote: 'đăng ký ngay, nạp lần đầu', reason: 'mời nạp' },
+      { kind: 'MONEY_REQUEST' as const, quote: 'chuyển khoản gấp 10 triệu', reason: 'bịa' },
+    ],
+  }
+  const found = verifyFindings(report, evidence)
+  assert.deepEqual(found.map((f) => f.kind), ['GAMBLING'])
+  assert.deepEqual(verifyFindings({ ...report, pageType: 'NEWS_OR_WARNING' }, evidence), [])
+  const r = dissectDomain('https://a.com', { page: page(), aiFindings: found, domainAgeDays: 5000 })
+  assert.equal(r.verdict, 'DANGEROUS')
+  assert.ok(buildUrlResult(r, { redirectChain: [], whoisData: {} }).riskScore >= 80)
+})
+
+test('client redirects and script shells are recognised', () => {
+  assert.equal(findClientRedirect('<meta http-equiv="refresh" content="0;url=https://b.com/x">', 'https://a.com/'), 'https://b.com/x')
+  assert.equal(findClientRedirect('<script>window.location.href="https://bet.io"</script>', 'https://a.com/'), 'https://bet.io/')
+  assert.equal(findClientRedirect(`<p>${'chữ '.repeat(80)}</p><script>location.href="https://b.com"</script>`, 'https://a.com/'), null)
+  assert.equal(isScriptShell('<div id="app"></div><script src="a.js"></script>'), true)
+  assert.match(codeStrings('var x="userName";t("Đặt cược ngay")'), /^Đặt cược ngay$/)
+})
+
+test('English betting app bundle is caught even after a large block of library code', () => {
+  const filler = 'e("Unterminated closing brace");'.repeat(4000)
+  const code = `${filler}t={betting:"betting record",a:"Please enter your chips",b:"Draw history",c:"Deposit",d:"Withdraw"}`
+  const signals = extractPageSignals('<title>YY</title><div id="app"></div><script src="/a.js"></script>', 'https://yy.com/', code)
+  assert.equal(dissectDomain('https://yy.com/', { page: signals }).verdict, 'DANGEROUS')
+  assert.match(codeStrings(code, ['draw history']), /^Draw history/)
+})
+
+test('a shop bundle with deposit and withdraw only is not treated as betting', () => {
+  const code = 'a="Deposit";b="Withdraw";c="Recharge";d="Lucky jackpot"'
+  const signals = extractPageSignals('<div id="app"></div><script src="/a.js"></script>', 'https://shop.com/', code)
+  assert.equal(dissectDomain('https://shop.com/', { page: signals, domainAgeDays: 2000 }).verdict, 'SAFE')
 })

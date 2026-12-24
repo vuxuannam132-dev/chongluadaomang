@@ -2,6 +2,17 @@
 // Secure Server-Side Sandbox Streaming Proxy for Isolated Web Preview
 
 import { NextRequest, NextResponse } from 'next/server'
+import { safeFetch } from '@/lib/safe-fetch'
+import { SANDBOX_CSP, toStaticSnapshot } from '@/lib/sandbox'
+
+const FETCH_TIMEOUT_MS = 4000
+const MAX_HTML_CHARS = 1_500_000
+const SANDBOX_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': SANDBOX_CSP,
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+}
 
 export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl
@@ -13,12 +24,12 @@ export async function GET(request: NextRequest) {
 
   const targetUrl = rawUrl.startsWith('http') ? rawUrl : `https://${rawUrl}`
 
-  try {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 4000)
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
 
-    const res = await fetch(targetUrl, {
-      method: 'GET',
+  try {
+
+    const { res, finalUrl } = await safeFetch(targetUrl, {
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -26,56 +37,14 @@ export async function GET(request: NextRequest) {
         'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7',
       },
       signal: controller.signal,
-      redirect: 'follow',
     })
-
+    const html = (await res.text()).slice(0, MAX_HTML_CHARS)
     clearTimeout(timeout)
 
-    let html = await res.text()
-    const finalUrl = res.url || targetUrl
-
-    // 1. Inject <base href="..."> so all relative links, CSS, images resolve properly
-    const baseTag = `<base href="${finalUrl}" />`
-    if (html.includes('<head>')) {
-      html = html.replace('<head>', `<head>${baseTag}`)
-    } else if (html.includes('<HEAD>')) {
-      html = html.replace('<HEAD>', `<HEAD>${baseTag}`)
-    } else {
-      html = baseTag + html
-    }
-
-    // 2. Neutralize Frame-Busters (prevent child iframe from breaking out of parent)
-    const securityShieldScript = `
-      <script>
-        try {
-          // Block frame busting
-          window.top = window.self;
-          window.parent = window.self;
-          // Intercept link clicks and forms in sandbox
-          document.addEventListener('DOMContentLoaded', function() {
-            var forms = document.querySelectorAll('form');
-            forms.forEach(function(f) {
-              f.addEventListener('submit', function(e) {
-                e.preventDefault();
-                alert('⚠️ CẢNH BÁO: Thao tác gửi dữ liệu bị vô hiệu hóa trong môi trường Sandbox An Toàn của Digital Shield.');
-              });
-            });
-          });
-        } catch(e) {}
-      </script>
-    `
-    html = html.replace('</body>', `${securityShieldScript}</body>`)
-
-    // Return HTML with stripped security headers so it renders cleanly in iframe
-    return new NextResponse(html, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'X-Sandbox-Stream': 'active',
-        // Do NOT set X-Frame-Options or restrictive CSP
-      },
-    })
+    return new NextResponse(toStaticSnapshot(html, finalUrl), { status: 200, headers: SANDBOX_HEADERS })
   } catch (err) {
+    clearTimeout(timeout)
+    console.warn('[Sandbox] Không tải được trang:', err instanceof Error ? err.message : err)
     // High-tech Fallback Snapshot UI when external site cannot be fetched directly
     const fallbackHtml = `
       <!DOCTYPE html>
@@ -103,16 +72,16 @@ export async function GET(request: NextRequest) {
         <div class="card">
           <div class="badge">SANDBOX CÁCH LY CHỦ ĐỘNG</div>
           <h2>Bản Chụp An Ninh Của Trang Web</h2>
-          <div class="url">${targetUrl}</div>
+          <div class="url">${targetUrl.replace(/[<>&"']/g, '')}</div>
           <p>Máy chủ đích chặn kết nối trực tiếp hoặc sử dụng tường lửa chống bot. Hệ thống đã tiến hành bóc tách mã nguồn, trích xuất cấu trúc tên miền và đối soát dữ liệu an toàn.</p>
-          <div class="note">Mã lỗi mạng: ${err instanceof Error ? err.message : 'TIMEOUT'}</div>
+          <div class="note">Không tải được nội dung trang.</div>
         </div>
       </body>
       </html>
     `
     return new NextResponse(fallbackHtml, {
       status: 200,
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      headers: SANDBOX_HEADERS,
     })
   }
 }

@@ -1,5 +1,6 @@
 // middleware.ts
 import { NextRequest, NextResponse } from 'next/server'
+import { SANDBOX_CSP } from '@/lib/sandbox'
 
 // Rate limiting is temporarily disabled per user request for testing without restrictions
 export async function middleware(request: NextRequest) {
@@ -44,7 +45,7 @@ export async function middleware(request: NextRequest) {
   const response = NextResponse.next()
   if (pathname.startsWith('/api/sandbox')) {
     response.headers.set('X-Frame-Options', 'SAMEORIGIN')
-    response.headers.set('Content-Security-Policy', "frame-ancestors 'self'")
+    response.headers.set('Content-Security-Policy', SANDBOX_CSP)
   } else {
     response.headers.set('X-Frame-Options', 'DENY')
   }

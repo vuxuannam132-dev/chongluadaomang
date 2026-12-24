@@ -1,7 +1,7 @@
 'use client'
 
 import React from 'react'
-import { ArrowDown, Gamepad2, Lightbulb, Search, Sparkles } from 'lucide-react'
+import { ArrowDown, Gamepad2, Lightbulb, Sparkles } from 'lucide-react'
 import { HASHTAGS, HERO_STATS } from '@/lib/kiem-chung/content'
 import { BadLink3D, Laptop3D, LogStack3D, Malware3D, Padlock3D } from './objects-3d'
 
@@ -72,14 +72,6 @@ export function Hero({ onResetLight }: { onResetLight: () => void }) {
           >
             <Gamepad2 className="w-5 h-5" aria-hidden="true" />
             Làm trắc nghiệm
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollToId('tra-cuu-nhanh')}
-            className="kc-focus inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-[#BEF264] text-[#064E3B] font-black shadow-[0_5px_0_#064E3B] cursor-pointer"
-          >
-            <Search className="w-5 h-5" aria-hidden="true" />
-            Tra sổ đen
           </button>
         </div>
 

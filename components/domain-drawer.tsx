@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from 'react'
 import {
-  X, Eye, EyeOff, ExternalLink, ShieldAlert, Loader2,
+  X, ShieldAlert, Loader2,
   Server, Scale
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { WebSandboxStream } from './web-sandbox-stream'
 
 interface ThreatDetail {
   id: string
@@ -44,7 +45,6 @@ interface DomainDrawerProps {
 export function DomainDrawer({ threatId, indicator, onClose }: DomainDrawerProps) {
   const [detail, setDetail] = useState<ThreatDetail | null>(null)
   const [loading, setLoading] = useState(true)
-  const [showScreenshot, setShowScreenshot] = useState(false)
 
   useEffect(() => {
     let ignore = false
@@ -274,51 +274,10 @@ export function DomainDrawer({ threatId, indicator, onClose }: DomainDrawerProps
               </div>
             </div>
 
-            {/* 4. Screenshot Evidence */}
+            {/* 4. Xem trang qua sandbox */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">
-                  Ảnh chụp bằng chứng giao diện
-                </h4>
-                {detail.screenshotUrl && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-xs bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700"
-                    onClick={() => setShowScreenshot(!showScreenshot)}
-                  >
-                    {showScreenshot ? (
-                      <EyeOff className="h-3.5 w-3.5 mr-1" strokeWidth={2} />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5 mr-1" strokeWidth={2} />
-                    )}
-                    {showScreenshot ? 'Ẩn ảnh' : 'Xem ảnh'}
-                  </Button>
-                )}
-              </div>
-              {detail.screenshotUrl && showScreenshot && (
-                <div className="relative rounded-xl overflow-hidden border border-red-800 bg-black/40">
-                  <div className="absolute top-2 left-2 z-10">
-                    <Badge className="bg-red-600 text-white text-[10px] font-bold">
-                      NỘI DUNG ĐỘC HẠI ĐÃ BỊ CHẶN
-                    </Badge>
-                  </div>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={detail.screenshotUrl}
-                    alt="Screenshot trang lừa đảo"
-                    className="w-full opacity-90 blur-sm hover:blur-none hover:opacity-100 transition-all duration-300 cursor-zoom-in"
-                  />
-                </div>
-              )}
-              {!detail.screenshotUrl && (
-                <div
-                  className="h-14 rounded-xl border border-dashed border-zinc-800 flex items-center justify-center text-xs text-zinc-500 font-mono"
-                  style={{ backgroundColor: '#0d101a' }}
-                >
-                  Chưa có ảnh bằng chứng trực tiếp
-                </div>
-              )}
+              <h4 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Xem trực tiếp qua sandbox</h4>
+              <WebSandboxStream url={indicator} isDangerous />
             </div>
 
             {/* 5. Classification & Status */}
@@ -432,19 +391,6 @@ export function DomainDrawer({ threatId, indicator, onClose }: DomainDrawerProps
                 </div>
               </div>
             )}
-
-            {/* 8. Sandbox Link Warning */}
-            <div className="pt-2 border-t border-zinc-800">
-              <a
-                href={`https://${indicator}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-red-400 transition-colors font-mono"
-              >
-                <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
-                Mở trong môi trường Sandbox cô lập (Cảnh báo: Tên miền chứa mã độc)
-              </a>
-            </div>
           </div>
         ) : (
           <div className="flex-1 flex items-center justify-center text-sm text-zinc-400">

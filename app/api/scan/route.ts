@@ -16,7 +16,9 @@ import {
   type DomainDissection,
 } from '@/lib/domain-analyzer'
 import { lookupDomainAgeDays } from '@/lib/domain-age'
-import { applyAiOpinion, buildUrlResult } from '@/lib/scan-url'
+import { buildUrlResult } from '@/lib/scan-url'
+import { analyzeSite } from '@/lib/ai-site'
+import { findListing, loadBlocklists } from '@/lib/reputation'
 import { scrapeAndAnalyzeWebContent, ScrapedWebContent } from '@/lib/web-scraper'
 import {
   isKnownFeedThreat,
@@ -99,14 +101,23 @@ async function assessUrl(
   sha256: string,
   scraped: ScrapedWebContent | undefined,
   geo: ResolvedHostGeo | null
-): Promise<ExtendedScanResult & { dissection: DomainDissection }> {
+): Promise<ExtendedScanResult & { dissection: DomainDissection; usedAi: boolean }> {
   const host = parseHost(input)
   const official = isOfficialHost(host)
   // Nền tảng dùng chung (chính thống) không bị chặn cả tên miền chỉ vì một đường dẫn xấu.
   const feed = official ? undefined : isKnownFeedThreat(input)
   const sharedHosting = FREE_HOSTING_SUFFIXES.some((s) => host.endsWith(`.${s}`))
-  const domainAgeDays = official || sharedHosting ? null : await lookupDomainAgeDays(host)
+  const finalHost = scraped?.success ? parseHost(scraped.finalUrl) : host
+  const [domainAgeDays, lists, aiFindings] = await Promise.all([
+    official || sharedHosting ? null : lookupDomainAgeDays(host),
+    official ? [] : loadBlocklists(),
+    official || !scraped?.evidence ? null : analyzeSite(scraped.evidence),
+  ])
+  const outbound = scraped?.signals?.outboundHosts ?? []
   const dissection = dissectDomain(input, {
+    listing: findListing(lists, host) ?? findListing(lists, finalHost),
+    listedOutbound: outbound.filter((h) => findListing(lists, h)).length,
+    aiFindings: aiFindings ?? [],
     page: scraped?.signals ?? NO_PAGE_SIGNALS,
     feedSource: feed?.sourceFeed ?? null,
     domainAgeDays,
@@ -116,6 +127,12 @@ async function assessUrl(
   const whoisData: Record<string, string> = {
     'Tiêu đề trang': scraped?.title || 'Không đọc được',
     'Tuổi tên miền': domainAgeDays === null ? 'Không tra được' : `${domainAgeDays} ngày`,
+    'Nguồn đã đối chiếu': [
+      scraped?.signals?.fetched ? 'nội dung và mã trang' : null,
+      lists.length ? `${lists.length} danh sách chặn` : null,
+      aiFindings ? 'AI đọc nội dung' : null,
+      domainAgeDays === null ? null : 'sổ đăng ký tên miền',
+    ].filter(Boolean).join(', ') || 'chỉ địa chỉ',
     ...buildRealNetworkWhois(geo),
   }
   const result = buildUrlResult(dissection, {
@@ -126,7 +143,8 @@ async function assessUrl(
     sha256,
     whoisData,
   })
-  return { ...result, criteria: dissection.criteria, dissection, scrapedContent: scraped }
+  const publicContent = scraped && { ...scraped, evidence: undefined, rawSnippet: '' }
+  return { ...result, criteria: dissection.criteria, dissection, scrapedContent: publicContent, usedAi: Boolean(aiFindings) }
 }
 
 const RESERVED_TLDS = ['example', 'test', 'invalid']
@@ -496,6 +514,29 @@ export async function POST(request: NextRequest) {
   const heuristicBaseline: ExtendedScanResult =
     urlAssessment ?? analyzeVietnameseScamHeuristics(classified.type, classified.normalized, inputToAnalyze)
 
+  if (urlAssessment) {
+    const latencyMs = Math.max(120, Date.now() - start)
+    const { usedAi, ...result } = urlAssessment
+    void persistScanToDb({
+      inputHash: scanHash,
+      inputType: classified.type,
+      rawInput: inputToAnalyze,
+      riskScore: result.riskScore,
+      verdict: result.verdict,
+      simpleSummary: result.simpleSummary,
+      technicalDetails: result.technicalDetails,
+      latencyMs,
+    })
+    await recordConfirmedThreat(inputToAnalyze, result.dissection, result.simpleSummary.twoLineSummary)
+    return NextResponse.json({
+      ...result,
+      cached: false,
+      latencyMs,
+      inputType: classified.type,
+      engine: usedAi ? 'OPENAI_AI' : 'HEURISTIC_FALLBACK',
+    })
+  }
+
   // 4. Call OpenAI API for all input types and combine with deterministic safety floors
   if (hasRealOpenAiKey) {
     try {
@@ -508,19 +549,11 @@ export async function POST(request: NextRequest) {
       }
       const mappedType = aiTypeMap[classified.type] || 'MESSAGE_TEXT'
 
-      const aiResult = await analyzeInput(mappedType, inputToAnalyze, {
-        scrapedHtml: scrapedData?.rawSnippet,
-        title: scrapedData?.title,
-        detectedKeywords: scrapedData?.detectedKeywords,
-      })
+      const aiResult = await analyzeInput(mappedType, inputToAnalyze)
 
-      let merged: ScanResult
-      if (urlAssessment) {
-        merged = applyAiOpinion(urlAssessment, urlAssessment.dissection, aiResult)
-      } else {
-        // Ảnh/tin nhắn/số tài khoản: AI không được hạ mức "nguy hiểm" của heuristic.
+      // Ảnh/tin nhắn/số tài khoản: AI không được hạ mức "nguy hiểm" của heuristic.
         const mustForceDangerous = heuristicBaseline.verdict === 'DANGEROUS'
-        merged = {
+      const merged: ScanResult = {
           ...aiResult,
           verdict: mustForceDangerous ? 'DANGEROUS' : aiResult.verdict,
           riskScore: mustForceDangerous ? Math.max(heuristicBaseline.riskScore, aiResult.riskScore) : aiResult.riskScore,
@@ -533,7 +566,6 @@ export async function POST(request: NextRequest) {
             whoisData: { ...heuristicBaseline.technicalDetails.whoisData, ...aiResult.technicalDetails.whoisData },
           },
         }
-      }
       const latencyMs = Math.max(120, Date.now() - start)
 
       void persistScanToDb({
@@ -546,15 +578,9 @@ export async function POST(request: NextRequest) {
         technicalDetails: merged.technicalDetails,
         latencyMs,
       })
-      if (urlAssessment) {
-        await recordConfirmedThreat(inputToAnalyze, urlAssessment.dissection, merged.simpleSummary.twoLineSummary)
-      }
-
       return NextResponse.json({
         ...merged,
-        criteria: urlAssessment?.criteria ?? heuristicBaseline.criteria ?? [],
-        dissection: urlAssessment?.dissection,
-        scrapedContent: scrapedData,
+        criteria: heuristicBaseline.criteria ?? [],
         cached: false,
         latencyMs,
         inputType: classified.type,
@@ -577,13 +603,8 @@ export async function POST(request: NextRequest) {
     latencyMs,
   })
 
-  if (urlAssessment) {
-    await recordConfirmedThreat(inputToAnalyze, urlAssessment.dissection, heuristicBaseline.simpleSummary.twoLineSummary)
-  }
-
   return NextResponse.json({
     ...heuristicBaseline,
-    scrapedContent: scrapedData,
     cached: false,
     latencyMs,
     inputType: classified.type,

@@ -8,7 +8,6 @@ import { getNextTabIndex } from '@/lib/kiem-chung/logic'
 import { playSound } from '@/lib/kiem-chung/sound'
 import { SectionHeading, Reveal } from './shared'
 import { LogStack3D, Padlock3D } from './objects-3d'
-import { scrollToId } from './hero'
 
 const LAYERS = [
   { id: '3d', name: '3Đ', caption: 'Lớp 1 · Phòng ngừa mạng xã hội', tone: 'emerald' },
@@ -159,9 +158,6 @@ export function GoldenRules() {
             <Link href="/#scanner" className="kc-focus inline-flex items-center gap-2 rounded-full bg-[#BEF264] border-2 border-[#064E3B] px-6 py-3 text-sm font-black text-[#064E3B]">
               <Search className="w-4 h-4" aria-hidden="true" /> Mở công cụ kiểm tra AI
             </Link>
-            <button type="button" onClick={() => scrollToId('tra-cuu-nhanh')} className="kc-focus rounded-full border-2 border-[#1F8A65] px-6 py-3 text-sm font-bold text-[var(--text-primary)] cursor-pointer">
-              Tra cứu STK đen
-            </button>
           </div>
         </Reveal>
       </div>

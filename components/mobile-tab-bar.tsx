@@ -2,13 +2,13 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Eye, Home, Map, ScanSearch, Users } from 'lucide-react'
+import { Eye, Home, TriangleAlert, ScanSearch, Users } from 'lucide-react'
 
 const TABS = [
   { href: '/', label: 'Trang chủ', icon: Home },
   { href: '/advisories', label: 'Kiểm chứng', icon: Eye },
   { href: '/#scanner', label: 'Quét', icon: ScanSearch, primary: true },
-  { href: '/threat-map', label: 'Bản đồ', icon: Map },
+  { href: '/threat-map', label: 'Cảnh báo', icon: TriangleAlert },
   { href: '/family-shield', label: 'Gia đình', icon: Users },
 ]
 

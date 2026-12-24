@@ -73,7 +73,7 @@ export function Footer() {
           {/* Quick Nav Links */}
           <div className="flex flex-wrap items-center gap-4 text-xs font-bold" style={{ color: 'var(--text-secondary)' }}>
             <Link href="/" className="hover:text-[var(--brand-emerald)] transition-colors">Kiểm Tra Nhanh</Link>
-            <Link href="/threat-map" className="hover:text-[var(--brand-emerald)] transition-colors">Bản Đồ Tấn Công Mạng</Link>
+            <Link href="/threat-map" className="hover:text-[var(--brand-emerald)] transition-colors">Cảnh Báo Rủi Ro</Link>
             <Link href="/advisories" className="hover:text-[var(--brand-emerald)] transition-colors">Kiểm chứng nào!</Link>
             <Link href="/family-shield" className="hover:text-[var(--brand-emerald)] transition-colors">Lá chắn gia đình</Link>
           </div>

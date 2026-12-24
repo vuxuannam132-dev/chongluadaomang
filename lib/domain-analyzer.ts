@@ -45,11 +45,27 @@ export interface PageSignals {
   otpField: boolean
   externalFormHost: string | null
   apkLink: boolean
+  /** Trang chỉ có khung, nội dung dựng bằng JavaScript. */
+  jsShell: boolean
+  /** Số cụm từ cá cược đặc trưng và thao tác nạp/rút tìm thấy trong mã JavaScript. */
+  codeGamblingTerms: number
+  codeBettingActions: number
+  titleGambling: boolean
+  outboundHosts: string[]
+}
+
+export interface ListingHit { source: string; category: 'gambling' | 'scam' }
+
+export interface AiFinding {
+  kind: 'GAMBLING' | 'CREDENTIAL_THEFT' | 'MONEY_REQUEST' | 'FAKE_IDENTITY' | 'INVESTMENT_LURE' | 'MALWARE_DOWNLOAD' | 'URGENCY'
+  quote: string
+  reason: string
 }
 
 export const NO_PAGE_SIGNALS: PageSignals = {
   fetched: false, gamblingTerms: 0, bettingActions: 0, warningHits: 0, phishingTerms: 0,
   passwordField: false, otpField: false, externalFormHost: null, apkLink: false,
+  jsShell: false, codeGamblingTerms: 0, codeBettingActions: 0, titleGambling: false, outboundHosts: [],
 }
 
 export interface AssessContext {
@@ -58,17 +74,34 @@ export interface AssessContext {
   feedSource?: string | null
   domainAgeDays?: number | null
   redirectedHost?: string | null
+  listing?: ListingHit | null
+  /** Số liên kết ra ngoài trỏ tới tên miền cờ bạc/lừa đảo đã có trong danh sách. */
+  listedOutbound?: number
+  aiFindings?: AiFinding[]
 }
 
 type Strength = 'STRONG' | 'MEDIUM' | 'WEAK'
 
-const PENALTY: Record<Strength, number> = { STRONG: 80, MEDIUM: 30, WEAK: 10 }
-const SCORE_BANDS = { dangerousMax: 25, suspiciousMax: 65, safeMin: 75 }
+const PENALTY: Record<Strength, number> = { STRONG: 80, MEDIUM: 40, WEAK: 15 }
+const SCORE_BANDS = { listedMax: 5, dangerousMax: 20, unreadableMax: 40, suspiciousMax: 50, safeMin: 70, unprovenMax: 85 }
 const NEW_DOMAIN_DAYS = 30
 const YOUNG_DOMAIN_DAYS = 180
 const WARNING_CONTEXT_HITS = 3
-const BETTING_MIN_ACTIONS = 3
+const BETTING_MIN_ACTIONS = 2
 const BETTING_MIN_TERMS = 2
+const CODE_MIN_TERMS = 3
+const CODE_MIN_ACTIONS = 2
+const ESTABLISHED_DAYS = 365
+const LUCKY_NUMBERS = /(88|66|99|68|168|789|777|365|fun|win|club|vip|play|bet)/
+const AI_RULES: Record<AiFinding['kind'], { strength: Strength; name: string }> = {
+  GAMBLING: { strength: 'STRONG', name: 'AI: trang mời cá cược' },
+  CREDENTIAL_THEFT: { strength: 'STRONG', name: 'AI: lấy thông tin đăng nhập' },
+  MONEY_REQUEST: { strength: 'MEDIUM', name: 'AI: đòi chuyển tiền' },
+  FAKE_IDENTITY: { strength: 'MEDIUM', name: 'AI: tự xưng tổ chức khác' },
+  INVESTMENT_LURE: { strength: 'MEDIUM', name: 'AI: dụ kiếm tiền dễ' },
+  MALWARE_DOWNLOAD: { strength: 'MEDIUM', name: 'AI: ép cài phần mềm lạ' },
+  URGENCY: { strength: 'WEAK', name: 'AI: hối thúc, đe dọa' },
+}
 
 const RISKY_TLDS = ['top', 'xyz', 'buzz', 'cc', 'vip', 'shop', 'cfd', 'rest', 'online', 'site', 'work', 'click', 'live', 'icu', 'cam', 'bid']
 const TRUSTED_TLDS = ['com', 'vn', 'com.vn', 'net']
@@ -169,6 +202,13 @@ export function dissectDomain(rawInput: string, context: AssessContext = {}): Do
     add('homograph', 'TECHNICAL', 'STRONG', 'Dùng ký tự giả dạng chữ Latin', 'Tên miền dùng Punycode hoặc chữ nước ngoài để đánh lừa thị giác.')
   }
 
+  const listing = official ? null : context.listing
+  if (listing) {
+    add('blocklist', listing.category === 'gambling' ? 'GAMBLING' : 'VERIFICATION', 'STRONG',
+      `Có trong danh sách chặn ${listing.category === 'gambling' ? 'cờ bạc' : 'lừa đảo'}`,
+      `Nguồn ${listing.source} đã ghi nhận tên miền này.`)
+  }
+
   const gamblingBrand = official ? null : findGamblingBrand(tokens)
   if (gamblingBrand) {
     add('gambling_domain', 'GAMBLING', 'STRONG', 'Tên miền mang thương hiệu cờ bạc', `Tên miền trùng thương hiệu cờ bạc trái phép (${gamblingBrand}).`)
@@ -185,11 +225,23 @@ export function dissectDomain(rawInput: string, context: AssessContext = {}): Do
   }
 
   let operatesBetting = false
+  const established = (context.domainAgeDays ?? 0) >= ESTABLISHED_DAYS
   if (page?.fetched && !official) {
     const warns = page.warningHits >= WARNING_CONTEXT_HITS
-    operatesBetting = !warns && page.bettingActions >= BETTING_MIN_ACTIONS && page.gamblingTerms >= BETTING_MIN_TERMS
+    const inText = page.bettingActions >= BETTING_MIN_ACTIONS && page.gamblingTerms >= BETTING_MIN_TERMS
+    const inCode = page.codeGamblingTerms >= CODE_MIN_TERMS && page.codeBettingActions >= CODE_MIN_ACTIONS
+    const inTitle = page.titleGambling && (page.bettingActions + page.codeBettingActions) > 0
+    operatesBetting = !warns && (inText || inCode || inTitle)
     if (operatesBetting) {
-      add('betting_operation', 'GAMBLING', 'STRONG', 'Trang đang vận hành cá cược', 'Có đủ luồng đăng ký, nạp, rút, đặt cược chứ không chỉ nhắc đến cờ bạc.')
+      add('betting_operation', 'GAMBLING', 'STRONG', 'Trang đang vận hành cá cược',
+        inCode && !inText ? 'Mã của trang chứa giao diện nạp, rút, đặt cược dựng bằng JavaScript.' : 'Trang mời nạp, rút, đặt cược chứ không chỉ nhắc đến cờ bạc.')
+    } else if (!warns) {
+      const terms = page.gamblingTerms + page.codeGamblingTerms
+      const actions = page.bettingActions + page.codeBettingActions
+      const unproven = !established
+      if (actions > 0 && (terms >= BETTING_MIN_TERMS || (terms > 0 && unproven))) {
+        add('gambling_hint', 'GAMBLING', 'MEDIUM', 'Có dấu hiệu liên quan cá cược', 'Trang vừa dùng từ ngữ cờ bạc vừa có thao tác nạp, rút.')
+      }
     }
     if (page.externalFormHost && asksSecrets) {
       add('external_form', 'TECHNICAL', 'MEDIUM', 'Gửi thông tin đăng nhập sang máy chủ khác', `Biểu mẫu gửi dữ liệu tới ${page.externalFormHost}.`)
@@ -202,6 +254,22 @@ export function dissectDomain(rawInput: string, context: AssessContext = {}): Do
     }
     if (page.phishingTerms > 0 && !warns) {
       add('phishing_copy', 'REPUTATION', asksSecrets ? 'MEDIUM' : 'WEAK', 'Lời lẽ hối thúc, mạo danh', 'Nội dung giống mẫu tin nhắn đe dọa hoặc dụ nhận quà.')
+    }
+  }
+
+  if (!official) {
+    const listed = context.listedOutbound ?? 0
+    if (listed > 0) {
+      add('listed_links', 'REPUTATION', listed >= 3 ? 'STRONG' : 'MEDIUM', 'Dẫn sang trang đã bị chặn', `Có ${listed} liên kết trỏ tới tên miền cờ bạc hoặc lừa đảo.`)
+    }
+    for (const finding of context.aiFindings ?? []) {
+      const rule = AI_RULES[finding.kind]
+      add(`ai_${finding.kind.toLowerCase()}`, finding.kind === 'GAMBLING' ? 'GAMBLING' : 'REPUTATION', rule.strength,
+        rule.name, `${finding.reason} Trích từ trang: “${finding.quote}”`)
+      if (finding.kind === 'GAMBLING') operatesBetting = true
+    }
+    if (LUCKY_NUMBERS.test(rootName) && !established) {
+      add('lure_name', 'REPUTATION', 'WEAK', 'Tên miền kiểu nhà cái', 'Tên chứa số "lộc phát" hoặc chữ hay dùng cho trang cá cược, game đổi thưởng.')
     }
   }
 
@@ -224,19 +292,23 @@ export function dissectDomain(rawInput: string, context: AssessContext = {}): Do
   const mediums = found.filter((s) => s === 'MEDIUM').length
   const weaks = found.filter((s) => s === 'WEAK').length
   // Danh sách đen thắng danh mục chính thống; các suy đoán khác thì không.
-  const unverifiable = Boolean(page && !page.fetched && !official)
+  // Trang dựng bằng JavaScript mà chưa đủ lâu đời thì cũng coi như chưa đọc được.
+  const unverifiable = Boolean(page && !official && (!page.fetched || (page.jsShell && !established)))
 
   let verdict: DomainDissection['verdict'] = 'SAFE'
   if (strong || mediums >= 2) verdict = 'DANGEROUS'
   else if (mediums === 1 || weaks >= 2 || unverifiable) verdict = 'SUSPICIOUS'
 
   const rawScore = Math.max(0, 100 - found.reduce((sum, s) => sum + PENALTY[s], 0))
-  const computedScore =
-    verdict === 'DANGEROUS' ? Math.min(rawScore, SCORE_BANDS.dangerousMax)
-    : verdict === 'SUSPICIOUS' ? Math.min(rawScore, SCORE_BANDS.suspiciousMax)
-    : Math.max(rawScore, SCORE_BANDS.safeMin)
+  const proven = official || established
+  const ceiling =
+    listing || context.feedSource ? SCORE_BANDS.listedMax
+    : verdict === 'DANGEROUS' ? SCORE_BANDS.dangerousMax
+    : verdict === 'SUSPICIOUS' ? (unverifiable ? SCORE_BANDS.unreadableMax : SCORE_BANDS.suspiciousMax)
+    : proven ? 100 : SCORE_BANDS.unprovenMax
+  const computedScore = verdict === 'SAFE' ? Math.min(ceiling, Math.max(rawScore, SCORE_BANDS.safeMin)) : Math.min(rawScore, ceiling)
 
-  const isGambling = Boolean(gamblingBrand) || operatesBetting
+  const isGambling = Boolean(gamblingBrand) || operatesBetting || listing?.category === 'gambling'
 
   return {
     rawInput,
@@ -256,22 +328,6 @@ export function dissectDomain(rawInput: string, context: AssessContext = {}): Do
     verdict,
     pageWarnsAboutScams: Boolean(page && page.warningHits >= WARNING_CONTEXT_HITS),
   }
-}
-
-/** AI được phép nâng cảnh giác, nhưng một mình không đủ để kết luận nguy hiểm. */
-export function mergeVerdict(
-  evidence: DomainDissection,
-  ai: DomainDissection['verdict']
-): DomainDissection['verdict'] {
-  if (evidence.verdict === 'DANGEROUS') return 'DANGEROUS'
-  const hasMedium = evidence.criteria.some((c) => c.points <= -PENALTY.MEDIUM)
-  if (ai === 'DANGEROUS') {
-    if (hasMedium) return 'DANGEROUS'
-    if (evidence.verdict === 'SAFE' && evidence.pageWarnsAboutScams) return 'SAFE'
-    return 'SUSPICIOUS'
-  }
-  if (evidence.verdict === 'SUSPICIOUS' || ai === 'SUSPICIOUS') return 'SUSPICIOUS'
-  return 'SAFE'
 }
 
 const CATEGORY_LABELS: Record<ScoringCriterion['category'], string> = {
